@@ -1,0 +1,10 @@
+[theme]
+base = "light"
+primaryColor = "#2563EB"
+backgroundColor = "#F3F6FB"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#0F172A"
+borderColor = "#CBD5E1"
+chartCategoricalColors = ["#2563EB", "#0EA5E9", "#10B981", "#F59E0B", "#6366F1", "#64748B"]
+baseRadius = "medium"
+buttonRadius = "medium"
