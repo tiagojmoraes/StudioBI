@@ -10,6 +10,7 @@ from layout_canvas import layout_canvas
 from layout_io import build_layout_document, parse_layout_document
 from layout_workbench import (
     CANVAS_HEIGHT,
+    CONCEPTS,
     CANVAS_WIDTH,
     LAYOUTS,
     PALETTES,
@@ -34,6 +35,30 @@ _PALETTE_OPTIONS = tuple(PALETTES)
 _LAYOUT_OPTIONS = tuple(LAYOUTS)
 _PATTERN_OPTIONS = tuple(PATTERNS)
 _LAYOUT_UPLOAD_KEY = "layout_json_upload"
+_VISUAL_TYPE_LABELS = {
+    "card": "Cartão KPI",
+    "slicer": "Filtro",
+    "clusteredColumnChart": "Gráfico de colunas",
+    "barChart": "Gráfico de barras",
+    "lineChart": "Gráfico de linhas",
+    "areaChart": "Gráfico de área",
+    "donutChart": "Gráfico de rosca",
+    "pieChart": "Gráfico de pizza",
+    "tableEx": "Tabela",
+    "pivotTable": "Matriz",
+    "map": "Mapa",
+    "filledMap": "Mapa preenchido",
+    "gauge": "Medidor",
+    "funnel": "Funil",
+    "textbox": "Caixa de texto",
+    "image": "Imagem",
+    "shape": "Forma",
+    "actionButton": "Botão",
+}
+
+
+def _visual_type_label(visual_type: str) -> str:
+    return _VISUAL_TYPE_LABELS.get(visual_type, visual_type)
 
 
 def _position_map(
@@ -456,10 +481,310 @@ def _import_all_pages(
     st.session_state.pop("layout_import_error", None)
 
 
+def _font_stack(font_name: str) -> str:
+    if "Georgia" in font_name:
+        return "Georgia, 'Times New Roman', serif"
+    return "'Segoe UI', system-ui, -apple-system, Arial, sans-serif"
+
+
+def _esc(value: Any) -> str:
+    import html as _html
+
+    return _html.escape(str(value), quote=True)
+
+
+def _concept_card_html(key: str, selected: bool) -> str:
+    """Cartão pré-pronto do conceito: cor, letra, cartão e barras."""
+    c = CONCEPTS[key]
+    p, s, i = c["principal"], c["secundaria"], c["impacto"]
+    title_font = _font_stack(c.get("title_font", "Segoe UI Semibold"))
+    number_font = _font_stack(c.get("number_font", "Segoe UI Bold"))
+    bars = "".join(
+        f'<span style="flex:1;height:{h}%;background:{color};'
+        f'border-radius:4px 4px 0 0"></span>'
+        for h, color in zip((42, 68, 52, 88, 63), c["colors"])
+    )
+    rows = "".join(
+        f'<div style="display:flex;align-items:center;gap:.5rem;'
+        f'font-size:.78rem;color:{c["foreground"]}">'
+        f'<span style="width:.85rem;height:.85rem;border-radius:.28rem;'
+        f'background:{part["color"]};border:1px solid rgba(128,128,128,.45);'
+        f'flex:none"></span>'
+        f'<span style="flex:1;white-space:nowrap;overflow:hidden;'
+        f'text-overflow:ellipsis">{_esc(part["name"])}</span>'
+        f'<strong>{part["pct"]}%</strong></div>'
+        for part in (p, s, i)
+    )
+    outline = f'3px solid {i["color"]}' if selected else "1px solid rgba(128,128,128,.35)"
+    return f"""
+    <div style="background:{p['color']};border:{outline};border-radius:18px;
+      padding:1.05rem 1.1rem 1rem;min-height:356px;box-sizing:border-box;
+      font-family:{_font_stack('Segoe UI')}">
+      <div style="color:{i['color']};font-size:.68rem;font-weight:800;
+        letter-spacing:.22em">CONCEITO · 60 30 10</div>
+      <div style="color:{c['foreground']};font-family:{title_font};
+        font-size:1.85rem;line-height:1.12;margin:.3rem 0 .25rem">{_esc(c['label'])}</div>
+      <div style="color:{c['muted']};font-size:.82rem;line-height:1.35;
+        min-height:2.2rem">{_esc(c['tagline'])}</div>
+      <div style="display:flex;height:10px;border-radius:999px;overflow:hidden;
+        margin:.65rem 0 .6rem">
+        <span style="width:60%;background:{p['color']};box-shadow:inset 0 0 0 1px rgba(128,128,128,.4)"></span>
+        <span style="width:30%;background:{s['color']}"></span>
+        <span style="width:10%;background:{i['color']}"></span>
+      </div>
+      <div style="display:grid;gap:.32rem">{rows}</div>
+      <div style="background:{c['surface']};border:1px solid {c['border_color']};
+        border-radius:{c.get('radius', 14)}px;padding:.75rem .85rem .65rem;margin-top:.8rem">
+        <div style="color:{c['card_muted']};font-size:.62rem;font-weight:700;
+          letter-spacing:.2em">TOTAL MERCADORIA</div>
+        <div style="display:flex;align-items:flex-end;gap:1rem">
+          <div style="color:{c['card_foreground']};font-family:{number_font};
+            font-size:1.28rem;font-weight:700;line-height:1.15;white-space:nowrap">R$ 4,82 mi</div>
+          <div style="flex:1;display:flex;align-items:flex-end;gap:5px;height:38px">{bars}</div>
+        </div>
+        <div style="width:64px;height:5px;border-radius:999px;background:{i['color']};
+          margin-top:.45rem"></div>
+      </div>
+    </div>
+    """
+
+
+def _mini_viz_html(concept: dict[str, Any], visual: dict[str, Any], index: int) -> str:
+    """Prévia do elemento já calibrado, igual ao que é gravado.
+
+    Filtro: item selecionado é pílula na cor de impacto. Cartão:
+    número grande + rótulo + barrinha de impacto. Pizza: fatias nos
+    dataColors com legenda. Barras/colunas: série na cor de impacto
+    (1ª dataColor), eixo e grade discretos, rótulo de dados.
+    """
+    colors = concept["colors"]
+    accent = concept["impacto"]["color"]
+    vtype = str(visual.get("type", ""))
+    if "Slicer" in vtype or visual.get("category") == "filter":
+        # texto legível sobre o impacto, mesma regra do tema gravado
+        r, g, b = (int(accent[i:i + 2], 16) / 255 for i in (1, 3, 5))
+        on_accent = "#14181F" if 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.45 else "#FFFFFF"
+        chips = (
+            f'<span style="background:{accent};color:{on_accent};'
+            f'border:1.5px solid {accent};border-radius:999px;'
+            f'padding:.05rem .55rem;font-size:.64rem;font-weight:700;'
+            f'line-height:1.5">Selecionado</span>'
+        ) + "".join(
+            f'<span style="border:1.5px solid {concept["border_color"]};'
+            f'color:{concept["card_foreground"]};border-radius:999px;'
+            f'padding:.05rem .5rem;font-size:.64rem;line-height:1.5">Opção</span>'
+            for _ in range(2)
+        )
+        return (
+            f'<div style="display:flex;gap:.35rem;flex-wrap:wrap;'
+            f'margin-top:.35rem">{chips}</div>'
+        )
+    if "card" in vtype.lower() or visual.get("category") == "card":
+        values = ("R$ 4,82 mi", "1.284", "92,4%", "R$ 312 mil")
+        return (
+            f'<div style="color:{concept["card_foreground"]};'
+            f'font-family:{_font_stack(concept.get("number_font", "Segoe UI Bold"))};'
+            f'font-size:clamp(.95rem,2vw,1.65rem);font-weight:700;margin-top:.3rem">'
+            f'{values[index % len(values)]}</div>'
+            f'<div style="color:{concept["card_muted"]};font-size:.62rem;'
+            f'font-weight:700;letter-spacing:.18em;margin-top:.15rem">'
+            f'VALOR DO PERÍODO</div>'
+            f'<div style="width:64px;height:5px;border-radius:999px;'
+            f'background:{accent};margin-top:.4rem"></div>'
+        )
+    if "pie" in vtype.lower() or "donut" in vtype.lower():
+        stops = ", ".join(
+            f"{colors[j % len(colors)]} {a}% {b}%"
+            for j, (a, b) in enumerate(((0, 42), (42, 68), (68, 86), (86, 100)))
+        )
+        legend = "".join(
+            f'<div style="display:flex;align-items:center;gap:.35rem;'
+            f'font-size:.62rem;color:{concept["card_foreground"]}">'
+            f'<span style="width:.55rem;height:.55rem;border-radius:.18rem;'
+            f'background:{colors[j % len(colors)]};flex:none"></span>'
+            f'Categoria {j + 1} · {pct}%</div>'
+            for j, pct in enumerate((42, 26, 18, 14))
+        )
+        return (
+            f'<div style="display:flex;align-items:center;gap:.8rem;'
+            f'margin-top:.5rem">'
+            f'<div style="width:min(42%,6.5rem);aspect-ratio:1;border-radius:50%;'
+            f'flex:none;background:conic-gradient({stops});'
+            f'-webkit-mask:radial-gradient(circle,transparent 54%,#000 55%);'
+            f'mask:radial-gradient(circle,transparent 54%,#000 55%)"></div>'
+            f'<div style="display:grid;gap:.28rem">{legend}</div></div>'
+        )
+    # Barras/colunas: série única na cor de impacto, como no Desktop
+    # (dataColors[0]); grade e eixo discretos, rótulo no topo.
+    heights = (42, 68, 52, 88, 63, 95)
+    bars = "".join(
+        f'<span style="flex:1;height:{h}%;background:{accent};'
+        f'opacity:{0.55 + h / 220:.2f};border-radius:5px 5px 0 0"></span>'
+        for h in heights
+    )
+    return (
+        f'<div style="position:relative;height:62%;margin-top:.7rem;'
+        f'padding:0 .2rem;border-bottom:1.5px solid {concept["card_muted"]};'
+        f'background:repeating-linear-gradient(to top,transparent 0,'
+        f'transparent 24%,{concept["card_muted"]}33 24%,'
+        f'{concept["card_muted"]}33 calc(24% + 1px))">'
+        f'<div style="display:flex;align-items:flex-end;gap:6px;'
+        f'height:100%">{bars}</div></div>'
+        f'<div style="display:flex;justify-content:space-between;'
+        f'font-size:.58rem;color:{concept["card_muted"]};margin-top:.25rem">'
+        f'<span>Jan</span><span>Mar</span><span>Mai</span><span>Jul</span></div>'
+    )
+
+
+def _concept_preview_html(
+    key: str,
+    page: dict[str, Any],
+    visuals: list[dict[str, Any]],
+    positions: dict[str, Any],
+    page_width: float,
+    page_height: float,
+) -> str:
+    """Prévia completa do conceito no layout aberto, antes de gravar."""
+    c = CONCEPTS[key]
+    title_font = _font_stack(c.get("title_font", "Segoe UI Semibold"))
+    blocks = []
+    card_index = 0
+    for index, visual in enumerate(visuals):
+        pos = positions.get(visual["id"]) or visual["position"]
+        left = float(pos["x"]) / page_width * 100
+        top = float(pos["y"]) / page_height * 100
+        width = float(pos["width"]) / page_width * 100
+        height = float(pos["height"]) / page_height * 100
+        label = _esc(str(visual["label"]).upper())
+        blocks.append(
+            f'<div style="position:absolute;left:{left:.2f}%;top:{top:.2f}%;'
+            f'width:{width:.2f}%;height:{height:.2f}%;box-sizing:border-box;'
+            f'background:{c["surface"]};border:1.5px solid {c["border_color"]};'
+            f'border-radius:{c.get("radius", 14)}px;padding:.65rem .8rem;'
+            f'overflow:hidden">'
+            f'<div style="color:{c["title_color"]};font-family:{title_font};'
+            f'font-size:.68rem;font-weight:700;letter-spacing:.16em;'
+            f'white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{label}</div>'
+            f'{_mini_viz_html(c, visual, card_index if visual.get("category") == "card" else index)}</div>'
+        )
+        if visual.get("category") == "card":
+            card_index += 1
+    return f"""
+    <div style="background:{c['principal']['color']};border-radius:20px;
+      padding:1.4rem 1.6rem 1.2rem;font-family:{_font_stack('Segoe UI')};
+      border:1px solid rgba(128,128,128,.35)">
+      <div style="color:{c['impacto']['color']};font-size:.7rem;font-weight:800;
+        letter-spacing:.24em">PRÉVIA · {_esc(c['label'].upper())} · 60 30 10</div>
+      <div style="color:{c['foreground']};font-family:{title_font};
+        font-size:2.3rem;line-height:1.12;margin:.35rem 0 .2rem">{_esc(page['name'])}</div>
+      <div style="color:{c['muted']};font-size:.92rem;margin-bottom:1rem">
+        {_esc(c['tagline'])} Valores de exemplo, só para ver a cara.</div>
+      <div style="position:relative;width:100%;
+        aspect-ratio:{page_width} / {page_height}">{''.join(blocks)}</div>
+    </div>
+    """
+
+
+def _select_concept(key: str) -> None:
+    st.session_state["concept_selected"] = key
+    st.session_state["palette_choice"] = key
+    st.session_state["accent_choice"] = CONCEPTS[key]["accent"]
+    st.session_state["pattern_choice"] = (
+        "neon_grid" if key == "cyberpunk_neon" else "limpo"
+    )
+
+
+def _apply_concept(
+    report_dir: Path, key: str, backup_enabled: bool, title: str
+) -> None:
+    try:
+        backup_path = create_backup(report_dir) if backup_enabled else None
+        message = apply_appearance(
+            report_dir,
+            key,
+            "neon_grid" if key == "cyberpunk_neon" else "limpo",
+            CONCEPTS[key]["accent"],
+            title,
+        )
+    except (OSError, ValueError) as error:
+        st.session_state["studio_action_error"] = (
+            f"Não foi possível aplicar o conceito: {error}"
+        )
+    else:
+        st.session_state["concept_applied"] = (
+            f"{message} Backup: {backup_path}" if backup_path else message
+        )
+
+
+
 st.set_page_config(page_title="Layout BI Studio", layout="wide")
-st.title("Layout BI Studio")
-st.caption(
-    "Edite posições e tamanhos dos visuais PBIR no canvas; salve somente quando estiver pronto."
+st.markdown(
+    """
+    <style>
+      .stApp {
+        background:
+          radial-gradient(circle at 12% -10%, rgba(255,43,214,.20), transparent 34rem),
+          radial-gradient(circle at 92% 0%, rgba(0,245,255,.16), transparent 30rem),
+          linear-gradient(160deg, #090B14 0%, #0D1020 55%, #120A24 100%);
+      }
+      .block-container { padding-top: 2.2rem; padding-bottom: 3rem; max-width: 1500px; }
+      [data-testid="stSidebar"] {
+        background: linear-gradient(180deg, #10142A 0%, #0B0E1D 100%);
+        border-right: 1px solid rgba(0,245,255,.35);
+      }
+      [data-testid="stSidebar"] h2 { color: #00F5FF; letter-spacing: .02em; }
+      h1, h2, h3 { letter-spacing: -.01em; }
+      div[data-testid="stMetric"] {
+        background: rgba(21,26,45,.85); border: 1px solid rgba(0,245,255,.35);
+        border-radius: .8rem; padding: .55rem .8rem;
+      }
+      div[data-testid="stMetricValue"] { color: #00F5FF; }
+      .stButton > button, .stDownloadButton > button {
+        border-radius: .65rem; border: 1px solid rgba(0,245,255,.45);
+        font-weight: 650; transition: box-shadow .15s ease, transform .15s ease;
+      }
+      .stButton > button:hover, .stDownloadButton > button:hover {
+        box-shadow: 0 0 14px rgba(0,245,255,.45); transform: translateY(-1px);
+      }
+      .stButton > button[kind="primary"] {
+        background: linear-gradient(90deg, #00C2FF, #FF2BD6); color: #FFFFFF; border: 0;
+      }
+      div[data-testid="stExpander"] {
+        background: rgba(21,26,45,.55); border: 1px solid rgba(122,140,255,.28);
+        border-radius: .8rem;
+      }
+      .studio-hero { margin-bottom: .4rem; }
+      .studio-hero .kicker {
+        color: #FF2BD6; font-size: .78rem; font-weight: 800;
+        letter-spacing: .22em; text-transform: uppercase;
+      }
+      .studio-hero h1 {
+        margin: .1rem 0 .25rem; font-size: 2.6rem; line-height: 1.05;
+        background: linear-gradient(90deg, #F4F7FF 20%, #00F5FF 62%, #FF2BD6 100%);
+        -webkit-background-clip: text; background-clip: text; color: transparent;
+      }
+      .studio-hero p { color: #B9C2E4; margin: 0; font-size: 1rem; }
+      .studio-swatches { display: flex; gap: .45rem; align-items: center; margin: .35rem 0 .2rem; }
+      .studio-swatches span {
+        width: 1.55rem; height: 1.55rem; border-radius: .45rem;
+        border: 1px solid rgba(255,255,255,.35); box-shadow: 0 0 10px rgba(0,245,255,.25);
+      }
+      .studio-swatches small { color: #9AA6CF; margin-left: .35rem; }
+      .studio-selected {
+        background: rgba(21,26,45,.9); border: 1px solid rgba(255,43,214,.55);
+        border-left: 5px solid #FF2BD6; border-radius: .8rem;
+        padding: .7rem .95rem; margin: .3rem 0 .8rem; color: #F4F7FF;
+      }
+      .studio-selected small { color: #9AA6CF; }
+    </style>
+    <div class="studio-hero">
+      <div class="kicker">Power BI · PBIP / PBIR</div>
+      <h1>Layout BI Studio</h1>
+      <p>Arraste os quadros, ajuste cor e contorno, e salve somente quando estiver pronto.
+      Nada é gravado no projeto antes de você clicar em salvar.</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
 )
 
 with st.sidebar:
@@ -476,6 +801,13 @@ with st.sidebar:
     )
     backup_enabled = st.checkbox("Criar backup ZIP antes de gravar", value=True)
     st.caption("As alterações no canvas ficam em rascunho até você salvar.")
+    st.divider()
+    st.markdown("**Como funciona**")
+    st.caption(
+        "1. Abra o projeto .pbip  ·  2. Arraste os quadros  ·  "
+        "3. Salve as posições ou aplique tema e fundo  ·  "
+        "4. Reabra no Power BI Desktop para conferir."
+    )
 
 try:
     report_dir = resolve_pbip_report(st.session_state["pbip_path"])
@@ -543,21 +875,22 @@ if changed_pages:
 toolbar = st.columns([1.1, 1.1, 1, 1])
 with toolbar[0]:
     layout_choice = st.selectbox(
-        "Organização",
+        "Arrumação da página",
         options=_LAYOUT_OPTIONS,
         format_func=lambda value: LAYOUTS[value],
         key="layout_choice",
     )
 with toolbar[1]:
     pattern_choice = st.selectbox(
-        "Fundo",
+        "Fundo da página",
         options=_PATTERN_OPTIONS,
+        index=_PATTERN_OPTIONS.index("neon_grid"),
         format_func=lambda value: PATTERNS[value],
         key="pattern_choice",
     )
 with toolbar[2]:
     palette_choice = st.selectbox(
-        "Paleta",
+        "Paleta de cores",
         options=_PALETTE_OPTIONS,
         format_func=lambda value: PALETTES[value]["label"],
         key="palette_choice",
@@ -565,6 +898,94 @@ with toolbar[2]:
     )
 with toolbar[3]:
     st.metric("Tamanho da página", f"{page_width} × {page_height}")
+
+_swatches = "".join(
+    f'<span style="background:{color}"></span>'
+    for color in PALETTES[palette_choice]["colors"]
+)
+st.markdown(
+    f'<div class="studio-swatches">{_swatches}'
+    f'<small>{PALETTES[palette_choice]["label"]} · '
+    f'{len(visuals)} quadro(s) nesta página · {len(pages)} página(s) no projeto</small></div>',
+    unsafe_allow_html=True,
+)
+
+st.subheader("Conceitos prontos · 60 30 10")
+st.caption(
+    "Clique num conceito e veja a prévia no seu layout. Já vem 90% pronto: "
+    "cor, fundo, cartão, barras, título e letra combinando. "
+    "Você não precisa escolher cor nenhuma; alterar depois é opcional."
+)
+_concept_keys = list(CONCEPTS)
+for _row_start in range(0, len(_concept_keys), 5):
+    _columns = st.columns(5)
+    for _column, _key in zip(_columns, _concept_keys[_row_start:_row_start + 5]):
+        with _column:
+            st.markdown(
+                _concept_card_html(
+                    _key,
+                    st.session_state.get("concept_selected") == _key,
+                ),
+                unsafe_allow_html=True,
+            )
+            st.button(
+                "✓ Prévia aberta"
+                if st.session_state.get("concept_selected") == _key
+                else "Ver prévia",
+                key=f"concept_preview_{_key}",
+                type=(
+                    "primary"
+                    if st.session_state.get("concept_selected") == _key
+                    else "secondary"
+                ),
+                use_container_width=True,
+                on_click=_select_concept,
+                args=(_key,),
+            )
+
+_concept_applied = st.session_state.pop("concept_applied", None)
+if _concept_applied:
+    st.success(_concept_applied)
+_selected_concept = st.session_state.get("concept_selected")
+if _selected_concept in CONCEPTS:
+    st.markdown(
+        _concept_preview_html(
+            _selected_concept,
+            page,
+            visuals,
+            draft_positions,
+            page_width,
+            page_height,
+        ),
+        unsafe_allow_html=True,
+    )
+    _apply_columns = st.columns([1, 2])
+    with _apply_columns[0]:
+        st.button(
+            f"Aplicar conceito {CONCEPTS[_selected_concept]['label']}",
+            key="apply_concept",
+            type="primary",
+            use_container_width=True,
+            on_click=_apply_concept,
+            args=(
+                report_dir,
+                _selected_concept,
+                backup_enabled,
+                page["name"],
+            ),
+            help=(
+                "Grava tema, fundo e fundo/contorno/título de cada quadro "
+                "no projeto, com backup ZIP. Não altera posições."
+            ),
+        )
+    with _apply_columns[1]:
+        st.caption(
+            "Aplicar grava no projeto e aparece ao reabrir no Power BI Desktop. "
+            "A prévia usa valores de exemplo e aproxima a fonte com a do seu "
+            "computador; no tema gravado vai fonte que o Power BI tem "
+            f"({CONCEPTS[_selected_concept].get('title_font', 'Segoe UI Semibold')} "
+            "no título, Segoe UI no resto)."
+        )
 
 with st.expander("Ajustes de organização e aparência"):
     settings = st.columns(4)
@@ -674,13 +1095,13 @@ draft_positions = (
 drafts_by_page[page_id] = draft_positions
 visual_by_id = {visual["id"]: visual for visual in visuals}
 
-with st.expander("Seleção e alinhamento profissional", expanded=False):
+with st.expander("Selecionar vários, alinhar e distribuir", expanded=True):
     st.multiselect(
         "Objetos selecionados",
         options=[visual["id"] for visual in visuals],
         default=selected_ids,
         format_func=lambda value: (
-            f"{visual_by_id[value]['label']} · {visual_by_id[value]['type']}"
+            f"{visual_by_id[value]['label']} · {_visual_type_label(visual_by_id[value]['type'])}"
         ),
         key=f"{canvas_key}_multi",
         on_change=_set_multi_selection,
@@ -748,12 +1169,22 @@ with st.expander("Seleção e alinhamento profissional", expanded=False):
         )
 
 if selected_id in visual_by_id:
-    st.subheader("Propriedades do visual selecionado")
+    st.subheader("Quadro selecionado")
+    _selected = visual_by_id[selected_id]
+    _pos = draft_positions[selected_id]
+    st.markdown(
+        f'<div class="studio-selected"><strong>{_selected["label"]}</strong> · '
+        f'{_visual_type_label(_selected["type"])}<br>'
+        f'<small>Posição X {int(_pos["x"])} · Y {int(_pos["y"])} · '
+        f'{int(_pos["width"])} × {int(_pos["height"])} px · '
+        f'{len(selected_ids)} selecionado(s)</small></div>',
+        unsafe_allow_html=True,
+    )
     st.selectbox(
         "Visual",
         options=[visual["id"] for visual in visuals],
         format_func=lambda value: (
-            f"{visual_by_id[value]['label']} · {visual_by_id[value]['type']}"
+            f"{visual_by_id[value]['label']} · {_visual_type_label(visual_by_id[value]['type'])}"
         ),
         key=selected_widget_key,
         on_change=_select_visual,
@@ -879,9 +1310,9 @@ with save_columns[1]:
 
 with save_columns[2]:
     if st.button(
-        "Aplicar tema e fundo",
+        "✨ Deixar o BI bonito",
         disabled=not report_title.strip(),
-        help="Aplica a aparência em todas as páginas, sem alterar as posições dos visuais.",
+        help="Grava no projeto o tema, o fundo da página e fundo/contorno/título de cada quadro. É isto que aparece ao reabrir no Power BI Desktop. Não altera posições.",
     ):
         try:
             if backup_enabled:
@@ -907,11 +1338,11 @@ with save_columns[2]:
 with save_columns[3]:
     st.caption(
         "Salve a página selecionada ou todas as páginas com rascunhos. "
-        "Tema e fundo: relatório inteiro. "
+        "Deixar o BI bonito grava tema, fundo e cor/contorno de cada quadro. "
         "Feche o Power BI Desktop antes de gravar para evitar conflitos."
     )
 
-st.subheader("Transferir layout")
+st.subheader("Levar e trazer o layout em JSON")
 st.caption(
     "O JSON inclui todas as páginas e os rascunhos atuais. A importação não grava "
     "no projeto; use um dos botões de salvamento para aplicar as posições."

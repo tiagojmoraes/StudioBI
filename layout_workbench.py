@@ -33,7 +33,7 @@ PALETTES: dict[str, dict[str, Any]] = {
         "background": "#090B14",
         "surface": "#151A2D",
         "foreground": "#F4F7FF",
-        "muted": "#69718C",
+        "muted": "#9AA3C7",
         "header": "#090B14",
         "secondary": "#1C1033",
     },
@@ -81,6 +81,263 @@ PALETTES: dict[str, dict[str, Any]] = {
         "header": "#101820",
         "secondary": "#202D39",
     },
+}
+
+def _concept(
+    label: str,
+    tagline: str,
+    principal: tuple[str, str],
+    secundaria: tuple[str, str],
+    impacto: tuple[str, str],
+    *,
+    surface: str,
+    foreground: str,
+    card_foreground: str,
+    muted: str,
+    card_muted: str,
+    header: str,
+    secondary: str,
+    colors: list[str],
+    title_color: str,
+    border_color: str,
+    title_font: str = "Segoe UI Semibold",
+    number_font: str = "Segoe UI Bold",
+    radius: int = 14,
+    apoio: tuple[str, str] | None = None,
+) -> dict[str, Any]:
+    """Conceito pronto na regra 60/30/10.
+
+    60% principal sustenta a página, 30% secundária respira nos
+    cartões/menu e 10% impacto chama o olho no destaque. Quem clica
+    não escolhe cor nenhuma: tema, fundo, cartão, barras, título e
+    letra já vêm combinando; alterar depois é opcional.
+    """
+    return {
+        "label": label,
+        "tagline": tagline,
+        "concept": True,
+        "principal": {"name": principal[0], "color": principal[1], "pct": 60},
+        "secundaria": {"name": secundaria[0], "color": secundaria[1], "pct": 30},
+        "impacto": {"name": impacto[0], "color": impacto[1], "pct": 10},
+        "apoio": (
+            {"name": apoio[0], "color": apoio[1]} if apoio else None
+        ),
+        "accent": impacto[1],
+        "colors": colors,
+        "background": principal[1],
+        "surface": surface,
+        "foreground": foreground,
+        "card_foreground": card_foreground,
+        "muted": muted,
+        "card_muted": card_muted,
+        "header": header,
+        "secondary": secondary,
+        "title_color": title_color,
+        "border_color": border_color,
+        "title_font": title_font,
+        "number_font": number_font,
+        "radius": radius,
+    }
+
+
+CONCEPTS: dict[str, dict[str, Any]] = {
+    "cyberpunk_neon": _concept(
+        "Cyberpunk",
+        "Neon no escuro, impacto ciano e rosa de apoio.",
+        ("Fundo Noite", "#090B14"),
+        ("Azul Profundo", "#151A2D"),
+        ("Ciano Neon", "#00F0FF"),
+        apoio=("Rosa Neon", "#FF2BD6"),
+        surface="#151A2D",
+        foreground="#F4F7FF",
+        card_foreground="#F4F7FF",
+        muted="#9AA3C7",
+        card_muted="#9AA3C7",
+        header="#090B14",
+        secondary="#1C1033",
+        colors=["#00F0FF", "#FF2BD6", "#A855F7", "#39FF14",
+                "#FFE600", "#FF6B00", "#4D7CFE", "#00C2A8"],
+        title_color="#00F0FF",
+        border_color="#00F0FF",
+        radius=12,
+    ),
+    "bitola": _concept(
+        "Bitola",
+        "Verde locomotiva sustenta, cinza fumaça respira, âmbar acende.",
+        ("Verde Locomotiva", "#17241F"),
+        ("Cinza Fumaça", "#D8D5CE"),
+        ("Âmbar Lanterna", "#FFB13B"),
+        surface="#D8D5CE",
+        foreground="#EDEBE4",
+        card_foreground="#17241F",
+        muted="#A8B3A6",
+        card_muted="#5C665C",
+        header="#17241F",
+        secondary="#22332B",
+        colors=["#FFB13B", "#2E4A3A", "#7A9B76", "#C97B2D",
+                "#8FA998", "#5C665C", "#E8C87A", "#3E5C4B"],
+        title_color="#17241F",
+        border_color="#FFB13B",
+        title_font="Georgia",
+        number_font="Segoe UI Bold",
+    ),
+    "mira": _concept(
+        "Mira",
+        "Branco alvo, verde oliva firme e magenta no ponto.",
+        ("Branco Alvo", "#F3F2EE"),
+        ("Verde Oliva", "#3A4426"),
+        ("Magenta", "#D1246F"),
+        surface="#FFFFFF",
+        foreground="#2A2E22",
+        card_foreground="#2A2E22",
+        muted="#6B7160",
+        card_muted="#6B7160",
+        header="#3A4426",
+        secondary="#3A4426",
+        colors=["#D1246F", "#3A4426", "#7A8B57", "#E56AA0",
+                "#A8B08A", "#55663A", "#8C1D4E", "#C9CDB8"],
+        title_color="#3A4426",
+        border_color="#C9CDB8",
+        title_font="Georgia",
+    ),
+    "deslize": _concept(
+        "Deslize",
+        "Cinza calçada, chumbo firme e verde lima elétrico.",
+        ("Cinza Calçada", "#E6E7E4"),
+        ("Cinza Chumbo", "#3A3F45"),
+        ("Verde Lima", "#B4E800"),
+        surface="#FFFFFF",
+        foreground="#262A2E",
+        card_foreground="#262A2E",
+        muted="#6E747A",
+        card_muted="#6E747A",
+        header="#3A3F45",
+        secondary="#3A3F45",
+        colors=["#7FB800", "#3A3F45", "#B4E800", "#7C858E",
+                "#4E7A00", "#A9B0B7", "#2A2E33", "#D3E88A"],
+        title_color="#262A2E",
+        border_color="#B4E800",
+    ),
+    "vektor": _concept(
+        "Vektor",
+        "Azul comando, névoa de aço e âmbar latão.",
+        ("Azul Comando", "#10243E"),
+        ("Névoa de Aço", "#E2E7ED"),
+        ("Âmbar Latão", "#E0A24A"),
+        surface="#E2E7ED",
+        foreground="#EEF2F7",
+        card_foreground="#10243E",
+        muted="#9FB0C4",
+        card_muted="#5A6B80",
+        header="#10243E",
+        secondary="#1B3557",
+        colors=["#E0A24A", "#1B4F7A", "#5B8DB8", "#C47F2E",
+                "#8FA9C4", "#33526E", "#EBC287", "#6E7F92"],
+        title_color="#10243E",
+        border_color="#E0A24A",
+    ),
+    "norte": _concept(
+        "Norte",
+        "Café tostado, areia linho e ferrugem seca.",
+        ("Café Tostado", "#2B211C"),
+        ("Areia Linho", "#E7DACA"),
+        ("Ferrugem Seca", "#B5563A"),
+        surface="#E7DACA",
+        foreground="#F3EAD9",
+        card_foreground="#2B211C",
+        muted="#B8A48E",
+        card_muted="#7A6753",
+        header="#2B211C",
+        secondary="#3D2E26",
+        colors=["#B5563A", "#6B4A33", "#C98A5E", "#8A5A44",
+                "#D9B98F", "#7A6753", "#9C3F27", "#A68B6B"],
+        title_color="#2B211C",
+        border_color="#B5563A",
+        title_font="Georgia",
+    ),
+    "ferro": _concept(
+        "Ferro",
+        "Grafite aço, cinza névoa e ocre forja.",
+        ("Grafite Aço", "#252A2F"),
+        ("Cinza Névoa", "#D8DBDF"),
+        ("Ocre Forja", "#C8892F"),
+        surface="#D8DBDF",
+        foreground="#EFF1F3",
+        card_foreground="#252A2F",
+        muted="#A6ADB5",
+        card_muted="#626A72",
+        header="#252A2F",
+        secondary="#333A41",
+        colors=["#C8892F", "#3E4A54", "#7C8A94", "#A66A1F",
+                "#98A4AC", "#565F68", "#E0B26A", "#6B7680"],
+        title_color="#252A2F",
+        border_color="#C8892F",
+    ),
+    "lucid_air": _concept(
+        "Lucid Air",
+        "Azul gelo e vidro fluido, impacto azul céu.",
+        ("Azul Gelo", "#DCEAF7"),
+        ("Névoa Branca", "#F4F9FF"),
+        ("Azul Céu", "#3E8FE0"),
+        apoio=("Lilás Suave", "#9B8CF2"),
+        surface="#F4F9FF",
+        foreground="#23405E",
+        card_foreground="#23405E",
+        muted="#6E8AA8",
+        card_muted="#6E8AA8",
+        header="#BFD9F2",
+        secondary="#C9DEF5",
+        colors=["#3E8FE0", "#9B8CF2", "#5FB8C9", "#7FB2E8",
+                "#B7A6F5", "#4A7FB5", "#8FD0D9", "#6E9BD8"],
+        title_color="#23405E",
+        border_color="#A9CBEF",
+        radius=20,
+    ),
+    "executivo": _concept(
+        "Executivo",
+        "Névoa clara, marinho sóbrio e dourado contido.",
+        ("Névoa Clara", "#F2F3F5"),
+        ("Marinho", "#1B2A44"),
+        ("Dourado Contido", "#B48C3C"),
+        surface="#FFFFFF",
+        foreground="#1B2A44",
+        card_foreground="#1B2A44",
+        muted="#68738A",
+        card_muted="#68738A",
+        header="#1B2A44",
+        secondary="#1B2A44",
+        colors=["#B48C3C", "#1B2A44", "#4A648C", "#8A6D2F",
+                "#7C8DA6", "#33465E", "#D3B978", "#5A6B80"],
+        title_color="#1B2A44",
+        border_color="#D8DCE3",
+        title_font="Georgia",
+    ),
+    "clean": _concept(
+        "Clean",
+        "Branco leve, verde água claro e impacto verde água.",
+        ("Branco", "#FAFBFC"),
+        ("Verde Água Claro", "#E8F0EE"),
+        ("Verde Água", "#00968C"),
+        surface="#FFFFFF",
+        foreground="#22333A",
+        card_foreground="#22333A",
+        muted="#6E8288",
+        card_muted="#6E8288",
+        header="#E8F0EE",
+        secondary="#E8F0EE",
+        colors=["#00968C", "#35B5A8", "#F2A93B", "#5B8DB8",
+                "#7FC8BC", "#3E6E8E", "#A8D8D0", "#687F8C"],
+        title_color="#22333A",
+        border_color="#CFE3DE",
+        radius=16,
+    ),
+}
+
+# Conceitos primeiro na lista; paletas antigas continuam valendo
+# (aplicar_design e projetos já salvos usam essas chaves).
+PALETTES = {
+    **CONCEPTS,
+    **{key: value for key, value in PALETTES.items() if key not in CONCEPTS},
 }
 
 LAYOUTS = {
@@ -750,7 +1007,7 @@ def preview_svg(
             visual["kind"]
         ]
         fill = palette["surface"]
-        text_color = palette["foreground"]
+        text_color = palette.get("card_foreground", palette["foreground"])
         if visual["kind"] == "filter" and pattern == "faixa_executiva":
             fill = palette["secondary"]
             text_color = "#FFFFFF"
@@ -768,98 +1025,433 @@ def preview_svg(
     return project_summary(report_dir), svg
 
 
+def _solid(color: str) -> dict[str, Any]:
+    return {"solid": {"color": color}}
+
+
+def _literal(value: str) -> dict[str, Any]:
+    return {"expr": {"Literal": {"Value": value}}}
+
+
+def _literal_color(color: str) -> dict[str, Any]:
+    return {"solid": {"color": _literal(f"'{color}'")}}
+
+
+def _on_color(color: str) -> str:
+    """Texto legível sobre a cor de impacto (claro ou escuro)."""
+    r, g, b = (int(color[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    return "#14181F" if lum > 0.45 else "#FFFFFF"
+
+
+def _element_styles(palette: dict[str, Any], accent_color: str) -> dict[str, Any]:
+    """Formatação de TODOS os elementos, por tipo de visual.
+
+    Nomes de card/propriedade conferidos no esquema oficial
+    reportThemeSchema-2.159.json (microsoft/powerbi-desktop-samples):
+    listSlicer usa label/value/search/pills/selectionBox (não
+    header/items, que são do slicer antigo); cardVisual usa
+    value/label/accentBar/divider/cardCalloutArea; gráficos usam
+    labels/legend/categoryAxis/valueAxis/dataPoint. Aplicar o
+    conceito tem que mudar a cara inteira (~90%), não só o fundo.
+    """
+    fg = palette.get("card_foreground", palette["foreground"])
+    muted = palette.get("card_muted", palette["muted"])
+    surface = palette["surface"]
+    principal = palette["background"]
+    title_color = palette.get("title_color", accent_color)
+    border_color = palette.get("border_color", accent_color)
+    title_font = palette.get("title_font", "Segoe UI Semibold")
+    number_font = palette.get("number_font", "Segoe UI Bold")
+    radius = int(palette.get("radius", 12))
+    on_accent = _on_color(accent_color)
+    container = {
+        "background": [{"show": True, "color": _solid(surface), "transparency": 0}],
+        "border": [
+            {"show": True, "color": _solid(border_color), "width": 2, "radius": radius}
+        ],
+        "title": [
+            {
+                "show": True,
+                "fontColor": _solid(title_color),
+                "fontSize": 13,
+                "fontFamily": title_font,
+            }
+        ],
+        "subTitle": [
+            {
+                "show": True,
+                "fontColor": _solid(muted),
+                "fontSize": 10,
+                "fontFamily": "Segoe UI",
+            }
+        ],
+        "visualHeader": [{"show": False}],
+    }
+    axis = lambda grid: [
+        {
+            "show": True,
+            "labelColor": _solid(muted),
+            "titleColor": _solid(fg),
+            "titleFontFamily": "Segoe UI Semibold",
+            "titleFontSize": 10,
+            "showAxisTitle": False,
+            "gridlineShow": grid,
+            "gridlineColor": _solid(muted),
+            "gridlineTransparency": 65,
+            "gridlineThickness": 1,
+            "fontSize": 10,
+            "fontFamily": "Segoe UI",
+        }
+    ]
+    chart = {
+        **container,
+        "labels": [
+            {
+                "show": True,
+                "color": _solid(fg),
+                "fontSize": 10,
+                "fontFamily": "Segoe UI Semibold",
+            }
+        ],
+        "legend": [
+            {
+                "show": True,
+                "position": "Bottom",
+                "labelColor": _solid(fg),
+                "fontSize": 10,
+                "fontFamily": "Segoe UI",
+                "showTitle": False,
+            }
+        ],
+        "categoryAxis": axis(False),
+        "valueAxis": axis(True),
+        # Sem fill aqui: a cor da série vem dos dataColors (1ª =
+        # impacto). Fill no tema pintaria todas as séries iguais.
+        "dataPoint": [
+            {
+                "borderShow": True,
+                "borderColor": _solid(surface),
+                "borderSize": 1,
+            }
+        ],
+    }
+    slicer = {
+        **container,
+        "label": [
+            {
+                "show": True,
+                "fontColor": _solid(title_color),
+                "fontSize": 10,
+                "fontFamily": "Segoe UI Semibold",
+                "bold": True,
+            }
+        ],
+        "value": [
+            {
+                "show": True,
+                "fontColor": _solid(fg),
+                "fontSize": 11,
+                "fontFamily": "Segoe UI",
+            }
+        ],
+        "search": [
+            {
+                "backgroundShow": True,
+                "backgroundColor": _solid(surface),
+                "fontColor": _solid(fg),
+                "fontSize": 11,
+                "fontFamily": "Segoe UI",
+                "borderShow": True,
+                "borderColor": _solid(border_color),
+                "cornerRadius": radius,
+                "accentBarShow": True,
+                "accentBarColor": _solid(accent_color),
+                "iconColor": _solid(muted),
+            }
+        ],
+        # Item selecionado = pílula na cor de impacto (10%).
+        "pills": [
+            {
+                "backgroundShow": True,
+                "backgroundColor": _solid(accent_color),
+                "fontColor": _solid(on_accent),
+                "fontSize": 11,
+                "fontFamily": "Segoe UI Semibold",
+                "bold": True,
+                "borderShow": True,
+                "borderColor": _solid(accent_color),
+                "cornerRadius": 999,
+            }
+        ],
+        "selectionBox": [
+            {
+                "backgroundShow": True,
+                "backgroundColor": _solid(surface),
+                "fontColor": _solid(fg),
+                "fontSize": 11,
+                "fontFamily": "Segoe UI",
+                "borderShow": True,
+                "borderColor": _solid(border_color),
+                "borderWidth": 1,
+                "cornerRadius": radius,
+                "accentBarShow": True,
+                "accentBarColor": _solid(accent_color),
+            }
+        ],
+        "dropdownButton": [
+            {
+                "backgroundShow": True,
+                "backgroundColor": _solid(surface),
+                "borderShow": True,
+                "borderColor": _solid(border_color),
+                "cornerRadius": radius,
+                "iconColor": _solid(accent_color),
+            }
+        ],
+        "dropdownMenu": [
+            {
+                "backgroundShow": True,
+                "backgroundColor": _solid(surface),
+                "borderShow": True,
+                "borderColor": _solid(border_color),
+                "borderWidth": 1,
+                "cornerRadius": radius,
+            }
+        ],
+        "divider": [
+            {"show": True, "color": _solid(border_color), "width": 1}
+        ],
+        "accentBar": [
+            {
+                "show": True,
+                "color": _solid(accent_color),
+                "position": "Top",
+                "width": 4,
+            }
+        ],
+        "outline": [
+            {"show": True, "lineColor": _solid(border_color), "weight": 1}
+        ],
+    }
+    card = {
+        **container,
+        "value": [
+            {
+                "show": True,
+                "fontSize": 32,
+                "fontFamily": number_font,
+                "fontColor": _solid(fg),
+            }
+        ],
+        "label": [
+            {
+                "show": True,
+                "fontSize": 10,
+                "fontFamily": "Segoe UI Semibold",
+                "fontColor": _solid(muted),
+            }
+        ],
+        "accentBar": [
+            {
+                "show": True,
+                "color": _solid(accent_color),
+                "position": "Top",
+                "width": 4,
+            }
+        ],
+        "divider": [
+            {
+                "show": True,
+                "dividerColor": _solid(accent_color),
+                "dividerWidth": 2,
+            }
+        ],
+        "cardCalloutArea": [
+            {
+                "show": True,
+                "backgroundFillColor": _solid(surface),
+                "backgroundTransparency": 0,
+            }
+        ],
+        "outline": [
+            {"show": True, "lineColor": _solid(border_color), "weight": 1}
+        ],
+    }
+    pie = {
+        **container,
+        "labels": [
+            {
+                "show": True,
+                "color": _solid(fg),
+                "fontSize": 10,
+                "fontFamily": "Segoe UI Semibold",
+                "labelStyle": "Data value, percent of total",
+            }
+        ],
+        "legend": [
+            {
+                "show": True,
+                "position": "Right",
+                "labelColor": _solid(fg),
+                "fontSize": 10,
+                "fontFamily": "Segoe UI",
+                "showTitle": False,
+            }
+        ],
+        # Fatias vêm dos dataColors; aqui só o respiro entre elas.
+        "dataPoint": [
+            {
+                "borderShow": True,
+                "borderColor": _solid(surface),
+                "borderSize": 2,
+            }
+        ],
+    }
+    return {
+        "*": {
+            "*": {
+                **container,
+                "labels": chart["labels"],
+                "legend": chart["legend"],
+                "categoryAxis": chart["categoryAxis"],
+                "valueAxis": chart["valueAxis"],
+            }
+        },
+        "page": {
+            "*": {
+                "background": [
+                    {"color": _solid(principal), "transparency": 0}
+                ],
+                "outspace": [{"color": _solid(principal), "transparency": 0}],
+                "outspacePane": [
+                    {
+                        "backgroundColor": _solid(principal),
+                        "foregroundColor": _solid(palette["foreground"]),
+                        "border": True,
+                        "borderColor": _solid(border_color),
+                        "checkboxAndApplyColor": _solid(accent_color),
+                        "inputBoxColor": _solid(surface),
+                        "fontFamily": "Segoe UI",
+                        "titleSize": 13,
+                        "headerSize": 11,
+                        "searchTextSize": 11,
+                        "transparency": 0,
+                    }
+                ],
+                "filterCard": [
+                    {
+                        "backgroundColor": _solid(surface),
+                        "foregroundColor": _solid(fg),
+                        "border": True,
+                        "borderColor": _solid(border_color),
+                        "inputBoxColor": _solid(surface),
+                        "fontFamily": "Segoe UI",
+                        "textSize": 11,
+                        "transparency": 0,
+                    }
+                ],
+            }
+        },
+        "listSlicer": {"*": slicer},
+        # Slicer antigo usa header/items (esquema visual-slicer).
+        "slicer": {
+            "*": {
+                **container,
+                "header": [
+                    {
+                        "show": True,
+                        "background": _solid(surface),
+                        "fontColor": _solid(title_color),
+                        "textSize": 11,
+                        "fontFamily": "Segoe UI Semibold",
+                        "bold": True,
+                    }
+                ],
+                "items": [
+                    {
+                        "background": _solid(surface),
+                        "fontColor": _solid(fg),
+                        "textSize": 11,
+                        "fontFamily": "Segoe UI",
+                    }
+                ],
+                "general": [
+                    {
+                        "outlineColor": _solid(border_color),
+                        "outlineWeight": 1,
+                    }
+                ],
+            }
+        },
+        "cardVisual": {"*": card},
+        "pieChart": {"*": pie},
+        "donutChart": {"*": pie},
+        "clusteredBarChart": {
+            "*": {**chart, "layout": [{"clusteredGapSize": 60}]}
+        },
+        "clusteredColumnChart": {
+            "*": {**chart, "layout": [{"clusteredGapSize": 60}]}
+        },
+        "barChart": {"*": chart},
+        "columnChart": {"*": chart},
+    }
+
+
+def build_theme(palette_key: str, accent_color: str) -> dict[str, Any]:
+    """Tema completo do relatório: é isto que o Power BI lê ao abrir.
+
+    Não é enfeite do canvas do Studio: dataColors pinta as séries,
+    visualStyles calibra TODOS os elementos por tipo (filtro,
+    cartão, pizza, barras/colunas, página e painel de filtros).
+    """
+    palette = PALETTES[palette_key]
+    colors = [accent_color, *[c for c in palette["colors"] if c != palette["accent"]]]
+    while len(colors) < 8:
+        colors.append(palette["colors"][len(colors) % len(palette["colors"])])
+    fg = palette.get("card_foreground", palette["foreground"])
+    muted = palette.get("card_muted", palette["muted"])
+    surface = palette["surface"]
+    title_font = palette.get("title_font", "Segoe UI Semibold")
+    number_font = palette.get("number_font", "Segoe UI Bold")
+    return {
+        "name": f"Tema{palette['label'].replace(' ', '')}",
+        "dataColors": colors,
+        "background": surface,
+        "secondaryBackground": palette["secondary"],
+        "foreground": fg,
+        "firstLevelElements": fg,
+        "secondLevelElements": muted,
+        "thirdLevelElements": palette["secondary"],
+        "fourthLevelElements": muted,
+        "tableAccent": accent_color,
+        "good": "#39FF14",
+        "neutral": "#FFE600",
+        "bad": "#FF3B5C",
+        "maximum": colors[1] if len(colors) > 1 else accent_color,
+        "center": accent_color,
+        "minimum": palette["background"],
+        "null": muted,
+        "textClasses": {
+            "callout": {"fontSize": 36, "fontFace": number_font, "color": fg},
+            "title": {"fontSize": 20, "fontFace": title_font, "color": palette["foreground"]},
+            "header": {"fontSize": 11, "fontFace": "Segoe UI Semibold", "color": fg},
+            "label": {"fontSize": 10, "fontFace": "Segoe UI", "color": muted},
+            "largeLabel": {"fontSize": 14, "fontFace": "Segoe UI", "color": fg},
+            "smallLabel": {"fontSize": 9, "fontFace": "Segoe UI", "color": muted},
+            "semiboldLabel": {"fontSize": 10, "fontFace": "Segoe UI Semibold", "color": fg},
+            "boldLabel": {"fontSize": 10, "fontFace": "Segoe UI Bold", "color": fg},
+        },
+        "visualStyles": _element_styles(palette, accent_color),
+    }
+
+
 def _update_theme(
     report_dir: Path,
     palette_key: str,
     accent_color: str,
 ) -> None:
-    palette = PALETTES[palette_key]
-    colors = [accent_color, *[color for color in palette["colors"] if color != palette["accent"]]]
-    theme = {
-        "name": "TemaFabrica",
-        "dataColors": colors,
-        "background": palette["surface"],
-        "foreground": palette["foreground"],
-        "tableAccent": accent_color,
-        "visualStyles": {
-            "*": {
-                "*": {
-                    "background": [
-                        {"color": {"solid": {"color": palette["surface"]}}, "transparency": 0}
-                    ],
-                    "border": [
-                        {
-                            "show": True,
-                            "color": {"solid": {"color": palette["muted"]}},
-                            "radius": 8,
-                        }
-                    ],
-                    "title": [
-                        {
-                            "fontColor": {"solid": {"color": palette["foreground"]}},
-                            "fontSize": 11,
-                            "fontFamily": "Segoe UI Semibold",
-                        }
-                    ],
-                    "visualHeader": [{"show": False}],
-                }
-            },
-            "cardVisual": {
-                "*": {
-                    "value": [
-                        {
-                            "fontSize": 18,
-                            "fontFamily": "Segoe UI Bold",
-                            "fontColor": {"solid": {"color": palette["foreground"]}},
-                        }
-                    ],
-                    "label": [
-                        {
-                            "fontSize": 9,
-                            "fontFamily": "Segoe UI Semibold",
-                            "fontColor": {"solid": {"color": palette["muted"]}},
-                        }
-                    ],
-                    "accentBar": [
-                        {
-                            "show": True,
-                            "color": {"solid": {"color": accent_color}},
-                            "position": "Top",
-                            "width": 4,
-                        }
-                    ],
-                }
-            },
-            "listSlicer": {
-                "*": {
-                    "background": [
-                        {"color": {"solid": {"color": palette["surface"]}}, "transparency": 0}
-                    ],
-                    "border": [
-                        {
-                            "show": True,
-                            "color": {"solid": {"color": palette["muted"]}},
-                            "radius": 8,
-                        }
-                    ],
-                    "header": [
-                        {
-                            "fontColor": {"solid": {"color": palette["foreground"]}},
-                            "fontSize": 9,
-                            "fontFamily": "Segoe UI Semibold",
-                        }
-                    ],
-                    "items": [
-                        {
-                            "fontColor": {"solid": {"color": palette["foreground"]}},
-                            "fontSize": 9,
-                        }
-                    ],
-                }
-            },
-        },
-    }
-
+    theme = build_theme(palette_key, accent_color)
     resources_dir = report_dir / "StaticResources" / "RegisteredResources"
     resources_dir.mkdir(parents=True, exist_ok=True)
     (resources_dir / THEME_NAME).write_text(
@@ -907,6 +1499,140 @@ def _update_theme(
         json.dumps(report, indent=2, ensure_ascii=False),
         encoding="utf-8",
     )
+
+
+
+def _theme_value_to_literal(value: Any) -> Any:
+    """Valor de tema -> literal PBIR de visual.json (objects)."""
+    if isinstance(value, dict) and "solid" in value:
+        return _literal_color(value["solid"]["color"])
+    if isinstance(value, bool):
+        return _literal("true" if value else "false")
+    if isinstance(value, (int, float)):
+        return _literal(f"{value:g}D")
+    if isinstance(value, str):
+        return _literal(f"'{value}'")
+    return value
+
+
+# Cards que moram em visualContainerObjects, não em objects.
+_CONTAINER_CARDS = {"background", "border", "title", "subTitle", "visualHeader"}
+
+
+def _apply_element_objects(
+    visual_obj: dict[str, Any],
+    visual_type: str,
+    palette: dict[str, Any],
+    accent_color: str,
+) -> int:
+    """Grava a formatação de cada elemento em visual.objects.
+
+    O tema é o padrão do relatório; o objeto gravado no quadro é o
+    que vence formatação antiga própria do quadro. Sem isto, aplicar
+    o conceito mudava fundo/contorno e o resto ficava como estava.
+    Retorna quantas propriedades foram gravadas.
+    """
+    styles = _element_styles(palette, accent_color)
+    cards = styles.get(visual_type, {}).get("*", {})
+    if not cards:
+        return 0
+    objects = visual_obj.setdefault("objects", {})
+    if not isinstance(objects, dict):
+        objects = {}
+        visual_obj["objects"] = objects
+    written = 0
+    for card_name, entries in cards.items():
+        if card_name in _CONTAINER_CARDS:
+            continue
+        converted = []
+        for entry in entries:
+            properties = {
+                key: _theme_value_to_literal(value)
+                for key, value in entry.items()
+            }
+            written += len(properties)
+            converted.append({"properties": properties})
+        objects[card_name] = converted
+    return written
+
+
+def _apply_visual_formatting(
+    pages: list[dict[str, Any]],
+    palette_key: str,
+    accent_color: str,
+) -> int:
+    """Grava fundo, contorno, título e TODOS os elementos em CADA visual.json.
+
+    O tema sozinho é padrão; a formatação gravada no quadro é o que
+    garante a cara mesmo se o quadro já tinha formatação própria.
+    Preserva título/consulta/posição existentes: só mexe em
+    visual.visualContainerObjects (background/border/title).
+    """
+    palette = PALETTES[palette_key]
+    count = 0
+    for page in pages:
+        ordered = sorted(
+            page["visuals"],
+            key=lambda v: (v["position"].get("y", 0), v["position"].get("x", 0)),
+        )
+        for index, visual in enumerate(ordered):
+            data = _read_json(visual["path"])
+            visual_obj = data.setdefault("visual", {})
+            if not isinstance(visual_obj, dict):
+                continue
+            # 60/30/10: contorno e título iguais em todos os quadros;
+            # o impacto (10%) fica no destaque, não em arco-íris.
+            neon = palette.get("border_color", accent_color)
+            title_color = palette.get("title_color", accent_color)
+            container = visual_obj.setdefault("visualContainerObjects", {})
+            if not isinstance(container, dict):
+                container = {}
+                visual_obj["visualContainerObjects"] = container
+            container["background"] = [
+                {
+                    "properties": {
+                        "show": _literal("true"),
+                        "color": _literal_color(palette["surface"]),
+                        "transparency": _literal("0D"),
+                    }
+                }
+            ]
+            container["border"] = [
+                {
+                    "properties": {
+                        "show": _literal("true"),
+                        "color": _literal_color(neon),
+                        "width": _literal("2D"),
+                        "radius": _literal(f"{int(palette.get('radius', 12))}D"),
+                    }
+                }
+            ]
+            # título: preserva texto que já existir, só pinta
+            title_props: dict[str, Any] = {}
+            existing = container.get("title")
+            if isinstance(existing, list) and existing and isinstance(existing[0], dict):
+                title_props.update(existing[0].get("properties", {}))
+            title_props.update(
+                {
+                    "show": _literal("true"),
+                    "fontColor": _literal_color(title_color),
+                    "fontSize": _literal("13D"),
+                    "fontFamily": _literal(
+                        f"'{palette.get('title_font', 'Segoe UI Semibold')}'"
+                    ),
+                }
+            )
+            container["title"] = [{"properties": title_props}]
+            # Todos os elementos do tipo (filtro, cartão, pizza,
+            # barras/colunas) gravados no próprio quadro.
+            _apply_element_objects(
+                visual_obj, str(visual.get("type", "")), palette, accent_color
+            )
+            visual["path"].write_text(
+                json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
+            )
+            count += 1
+    return count
 
 
 def _update_visual_positions(
@@ -1014,9 +1740,12 @@ def apply_appearance(
         resolved_accent,
         title_text,
     )
+    formatted = _apply_visual_formatting(pages, palette_key, resolved_accent)
     return (
-        f"Aparência aplicada: {PALETTES[palette_key]['label']} "
-        f"e padrão {PATTERNS[pattern].lower()}."
+        f"BI bonito aplicado: tema {PALETTES[palette_key]['label']}, "
+        f"fundo {PATTERNS[pattern].lower()} e fundo/contorno/título "
+        f"gravados em {formatted} quadro(s). Reabra o .pbip no "
+        f"Power BI Desktop para ver."
     )
 
 
@@ -1060,6 +1789,7 @@ def apply_design(
         resolved_accent,
         title_text,
     )
+    _apply_visual_formatting(pages, palette_key, resolved_accent)
     return (
         f"Design aplicado: {PALETTES[palette_key]['label']}, "
         f"{LAYOUTS[layout].lower()} e padrão {PATTERNS[pattern].lower()}."
