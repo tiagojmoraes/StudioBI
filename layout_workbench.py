@@ -461,6 +461,147 @@ def _visual_label(visual: dict[str, Any], fallback: str) -> str:
     return str(visual.get("visualType") or fallback)
 
 
+def _format_value(value: Any) -> Any:
+    """Literal PBIR (expr.Literal / solid.color) ou valor puro -> Python.
+
+    Referência de tema (ThemeDataColor) e expressão calculada não têm
+    valor fixo para a prévia: voltam None e quem desenha usa a paleta.
+    """
+    if isinstance(value, dict):
+        expr = value.get("expr")
+        if isinstance(expr, dict) and isinstance(expr.get("Literal"), dict):
+            raw = expr["Literal"].get("Value")
+            if isinstance(raw, str):
+                if len(raw) >= 2 and raw[0] == "'" and raw[-1] == "'":
+                    return raw[1:-1].replace("''", "'")
+                if raw in ("true", "false"):
+                    return raw == "true"
+                if re.fullmatch(r"-?\d+(\.\d+)?D", raw):
+                    return float(raw[:-1])
+                if re.fullmatch(r"-?\d+L", raw):
+                    return int(raw[:-1])
+            return raw
+        solid = value.get("solid")
+        if isinstance(solid, dict) and "color" in solid:
+            return _format_value(solid["color"])
+        return None
+    if isinstance(value, (str, int, float, bool)):
+        return value
+    return None
+
+
+def _card_props(container: Any, card: str) -> list[dict[str, Any]]:
+    if isinstance(container, dict):
+        entries = container.get(card)
+        if isinstance(entries, list):
+            return [
+                entry["properties"]
+                for entry in entries
+                if isinstance(entry, dict)
+                and isinstance(entry.get("properties"), dict)
+            ]
+    return []
+
+
+def _visual_format(document: dict[str, Any]) -> dict[str, Any]:
+    """Formatação real gravada no visual.json, para a prévia desenhar igual.
+
+    Lê fundo/borda/título de visualContainerObjects e legenda, rótulos,
+    eixos, cor da série, valor do cartão e caixa do filtro de objects.
+    O que não estiver gravado não entra: a prévia cai na paleta/conceito
+    escolhido, que é o que o tema aplicaria no Power BI.
+    """
+    visual = document.get("visual") or {}
+    container = visual.get("visualContainerObjects") or {}
+    objects = visual.get("objects") or {}
+    fmt: dict[str, Any] = {}
+
+    def take(key: str, props: dict[str, Any], *names: str) -> None:
+        for name in names:
+            value = _format_value(props.get(name))
+            if value is not None and value != "":
+                fmt[key] = value
+                return
+
+    def first(source: Any, card: str) -> dict[str, Any]:
+        entries = _card_props(source, card)
+        return entries[0] if entries else {}
+
+    background = first(container, "background")
+    take("background", background, "color")
+    take("background_show", background, "show")
+    take("background_transparency", background, "transparency")
+    border = first(container, "border")
+    take("border", border, "color")
+    take("border_show", border, "show")
+    take("border_width", border, "width")
+    take("radius", border, "radius")
+    title = first(container, "title")
+    take("title_show", title, "show")
+    take("title_color", title, "fontColor")
+    take("title_size", title, "fontSize")
+    take("title_font", title, "fontFamily")
+    take("title_align", title, "alignment")
+
+    legend = first(objects, "legend")
+    take("legend_show", legend, "show")
+    take("legend_position", legend, "position")
+    take("legend_color", legend, "labelColor", "fontColor")
+    take("legend_size", legend, "fontSize")
+    take("legend_font", legend, "fontFamily")
+    labels = first(objects, "labels")
+    take("labels_show", labels, "show")
+    take("labels_color", labels, "color", "fontColor")
+    take("labels_size", labels, "fontSize")
+    take("labels_font", labels, "fontFamily")
+    for prefix, card in (("axis", "valueAxis"), ("cat_axis", "categoryAxis")):
+        axis = first(objects, card)
+        take(f"{prefix}_color", axis, "labelColor", "fontColor")
+        take(f"{prefix}_size", axis, "fontSize")
+        take(f"{prefix}_font", axis, "fontFamily")
+        if prefix == "axis":
+            take("grid_show", axis, "gridlineShow")
+            take("grid_color", axis, "gridlineColor")
+
+    series = [
+        color
+        for props in _card_props(objects, "dataPoint")
+        for color in [_format_value(props.get("fill"))]
+        if isinstance(color, str) and color
+    ]
+    if series:
+        fmt["series_colors"] = series
+
+    # "value"/"label" existem no cartão e no filtro com sentidos
+    # diferentes: quem decide é o tipo do visual.
+    visual_type = str(visual.get("visualType") or "").casefold()
+    value = first(objects, "value")
+    label = first(objects, "label")
+    if "card" in visual_type:
+        take("value_color", value, "fontColor")
+        take("value_size", value, "fontSize")
+        take("value_font", value, "fontFamily")
+        take("card_label_color", label, "fontColor")
+        take("card_label_size", label, "fontSize")
+        take("card_label_font", label, "fontFamily")
+        take("card_label_show", label, "show")
+    if "slicer" in visual_type:
+        # listSlicer usa label/search, slicer antigo usa header/items.
+        filter_label = first(objects, "header") or label
+        take("filter_label_color", filter_label, "fontColor")
+        take("filter_label_size", filter_label, "textSize", "fontSize")
+        take("filter_label_font", filter_label, "fontFamily")
+        filter_value = first(objects, "items") or value
+        take("filter_value_color", filter_value, "fontColor")
+        take("filter_value_size", filter_value, "textSize", "fontSize")
+        take("filter_value_font", filter_value, "fontFamily")
+        box = first(objects, "search") or first(objects, "selectionBox")
+        take("filter_box_background", box, "backgroundColor")
+        take("filter_box_border", box, "borderColor")
+        take("filter_box_radius", box, "cornerRadius")
+    return fmt
+
+
 def _load_pages(report_dir: Path) -> list[dict[str, Any]]:
     """Todas as páginas e TODOS os objetos, na ordem de pages.json.
 
@@ -589,6 +730,7 @@ def _load_pages(report_dir: Path) -> list[dict[str, Any]]:
                 "parent_group": document.get("parentGroupName"),
                 "is_hidden": bool(document.get("isHidden")),
                 "diagnostic": None,
+                "format": _visual_format(document),
                 "document": document,
             })
 
@@ -636,6 +778,7 @@ def project_summary(report_dir: Path) -> list[dict[str, Any]]:
                         key: visual["position"].get(key)
                         for key in ("x", "y", "width", "height", "z", "tabOrder")
                     },
+                    "format": visual.get("format") or {},
                 }
                 for visual in page["visuals"]
             ],

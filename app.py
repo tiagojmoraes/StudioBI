@@ -1079,6 +1079,7 @@ with tab_layout:
             "type": visual["type"],
             "kind": visual["category"],
             "position": visual["position"],
+            "format": visual.get("format") or {},
         }
         for visual in visuals
     ]

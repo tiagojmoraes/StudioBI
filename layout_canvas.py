@@ -25,11 +25,11 @@ _HTML = """
 _CSS = """
 .layout-canvas-root {
   color: var(--st-text-color);
-  font-family: "Segoe UI", "Segoe UI Variable", -apple-system, Arial, sans-serif;
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Noto Sans", -apple-system, Arial, sans-serif;
 }
 .canvas-page-heading {
-  position: absolute; left: 1.25cqw; top: 1.05cqw; z-index: 0;
-  font-size: 1.12cqw; font-weight: 650; letter-spacing: .01em;
+  position: absolute; left: 1.25cqw; top: 1.12cqw; z-index: 0;
+  font-size: 1.34cqw; font-weight: 600; letter-spacing: .005em; opacity: .94;
   pointer-events: none; white-space: nowrap;
 }
 .canvas-toolbar {
@@ -48,65 +48,76 @@ _CSS = """
 .canvas-object {
   position: absolute; display: flex; flex-direction: column;
   box-sizing: border-box; overflow: hidden;
-  padding: 0.52cqw 0.68cqw 0.45cqw;
-  border: 1px solid; cursor: move; touch-action: none; user-select: none;
-  box-shadow: 0 1px 5px rgba(30,60,90,.10), 0 0 0 1px rgba(255,255,255,.25) inset;
+  padding: 0.62cqw 0.8cqw 0.52cqw;
+  border: 1px solid color-mix(in srgb, var(--border, #9db8d2) 66%, var(--surface, #fff));
+  cursor: move; touch-action: none; user-select: none;
+  box-shadow: 0 2px 9px rgba(30,60,90,.09), 0 0 0 1px rgba(255,255,255,.35) inset;
 }
 .canvas-object-label {
   overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2; font-size: 0.73cqw; font-weight: 600;
-  line-height: 1.22; text-overflow: ellipsis; flex: none; color: var(--title, inherit);
+  -webkit-line-clamp: 2; font-size: var(--title-size, 0.88cqw);
+  font-weight: var(--title-weight, 600);
+  line-height: 1.2; text-overflow: ellipsis; flex: none; color: var(--title, inherit);
 }
 .canvas-object.chart .canvas-object-label,
 .canvas-object.filter .canvas-object-label { text-align: center; }
 .canvas-object.filter .canvas-object-label {
-  font-size: 0.68cqw; font-weight: 600; -webkit-line-clamp: 1;
+  font-size: var(--filter-label-size, var(--title-size, 0.8cqw));
+  font-weight: 600; -webkit-line-clamp: 1; color: var(--filter-label-color, var(--title, inherit));
 }
 .canvas-object.card .canvas-object-label {
   display: flex; align-items: center; gap: .34cqw;
-  font-size: 0.66cqw; font-weight: 500; opacity: .82; -webkit-line-clamp: 1;
+  font-size: var(--card-label-size, 0.78cqw); font-weight: 500; opacity: .88;
+  color: var(--card-label-color, var(--title, inherit)); -webkit-line-clamp: 1;
 }
-.canvas-card-icon { flex: none; font-size: .72cqw; line-height: 1; }
+.canvas-card-icon { flex: none; font-size: .66cqw; line-height: 1; opacity: .85; }
 .canvas-card-name {
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
 .canvas-object-preview {
-  flex: 1; min-height: 0; margin-top: 0.22cqw; position: relative;
+  flex: 1; min-height: 0; margin-top: 0.14cqw; position: relative;
   pointer-events: none; display: flex; flex-direction: column;
 }
-.canvas-object.card .canvas-object-preview { margin-top: 0.3cqw; }
+.canvas-object.card .canvas-object-preview,
+.canvas-object.filter .canvas-object-preview {
+  margin-top: 0; justify-content: center; padding-bottom: .34cqw;
+}
 .canvas-card-value {
-  font-size: 1.28cqw; font-weight: 600; line-height: 1.12; letter-spacing: -.01em;
+  font-size: var(--value-size, 1.58cqw); font-weight: 600; line-height: 1.1;
+  letter-spacing: -.015em; color: var(--value-color, inherit);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .canvas-filter-box {
-  margin-top: .12cqw; display: flex; align-items: center; justify-content: space-between;
-  gap: .5cqw; border: 1px solid var(--muted, #9db8d2); border-radius: .34cqw;
-  padding: .3cqw .5cqw; font-size: .68cqw; line-height: 1.25;
-  background: color-mix(in srgb, var(--surface, #fff) 55%, #fff);
-  box-shadow: 0 1px 2px rgba(30,60,90,.06) inset;
+  display: flex; align-items: center; justify-content: space-between;
+  gap: .5cqw; border: 1px solid color-mix(in srgb, var(--filter-box-border, var(--muted, #9db8d2)) 62%, var(--surface, #fff));
+  border-radius: var(--filter-box-radius, .36cqw);
+  padding: .4cqw .55cqw; font-size: var(--filter-value-size, .78cqw); line-height: 1.25;
+  color: var(--filter-value-color, inherit);
+  background: var(--filter-box-background, color-mix(in srgb, var(--surface, #fff) 42%, #fff));
+  box-shadow: 0 1px 3px rgba(30,60,90,.05) inset;
 }
-.canvas-filter-box b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.canvas-filter-box span { opacity: .65; flex: none; }
+.canvas-filter-box b { font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.canvas-filter-box span { opacity: .5; flex: none; font-size: .82em; }
 .canvas-legend {
-  display: flex; gap: 1.1cqw; justify-content: center; flex: none;
-  font-size: .62cqw; opacity: .88; padding-top: .18cqw; line-height: 1.3;
+  display: flex; gap: .95cqw; justify-content: center; flex: none;
+  font-size: var(--legend-size, .68cqw); color: var(--legend-color, inherit);
+  opacity: .92; padding-top: .08cqw; line-height: 1.3;
 }
 .canvas-legend i {
-  display: inline-block; width: .52cqw; height: .52cqw; border-radius: 50%;
-  margin-right: .28cqw; vertical-align: -0.04cqw;
+  display: inline-block; width: .46cqw; height: .46cqw; border-radius: 50%;
+  margin-right: .26cqw; vertical-align: -0.03cqw;
 }
 .canvas-plot { flex: 1; min-height: 0; position: relative; }
 .canvas-plot svg { width: 100%; height: 100%; display: block; overflow: visible; }
-.canvas-axis-label { font-size: 14px; fill: currentColor; opacity: .66; }
-.canvas-data-label { font-size: 14px; fill: currentColor; opacity: .82; }
-.canvas-cat-label { font-size: 13.5px; fill: currentColor; opacity: .72; }
-.canvas-grid-line { stroke: currentColor; opacity: .13; stroke-width: 1; }
+.canvas-axis-label { fill: var(--axis-color, currentColor); opacity: .78; }
+.canvas-data-label { fill: var(--labels-color, currentColor); opacity: .9; }
+.canvas-cat-label { fill: var(--cat-axis-color, var(--axis-color, currentColor)); opacity: .8; }
+.canvas-grid-line { stroke: var(--grid-color, currentColor); opacity: .12; stroke-width: 1; }
 .canvas-donut-wrap { flex: 1; min-height: 0; position: relative; }
 .canvas-donut-wrap svg { width: 100%; height: 100%; display: block; overflow: visible; }
-.canvas-donut-label { font-size: 13.5px; fill: currentColor; opacity: .8; }
-.canvas-donut-legend-text { font-size: 14px; fill: currentColor; opacity: .9; }
-.canvas-leader { stroke: currentColor; opacity: .45; stroke-width: 1; fill: none; }
+.canvas-donut-label { fill: var(--labels-color, currentColor); opacity: .88; }
+.canvas-donut-legend-text { fill: var(--legend-color, currentColor); opacity: .94; }
+.canvas-leader { stroke: currentColor; opacity: .38; stroke-width: 1; fill: none; }
 .canvas-preview-rows i {
   display: block; height: .55cqw; margin: .55cqw 0; border-radius: 999px;
   background: currentColor; opacity: .16;
@@ -125,8 +136,7 @@ _CSS = """
   font-size: .8cqw; opacity: .7;
 }
 .canvas-object.tiny .canvas-legend { display: none; }
-.canvas-object.tiny .canvas-object-label { font-size: .66cqw; -webkit-line-clamp: 1; }
-.canvas-object.tiny .canvas-card-value { font-size: 1.05cqw; }
+.canvas-object.tiny .canvas-object-label { -webkit-line-clamp: 1; }
 .canvas-guide { position: absolute; z-index: 20000; pointer-events: none; display: none; }
 .canvas-guide.vertical {
   top: 0; bottom: 0; width: 0; border-left: 2px dashed #FF2BD6;
@@ -138,20 +148,21 @@ _CSS = """
 }
 .canvas-object:focus-visible { outline: 3px solid var(--st-primary-color); outline-offset: 2px; }
 .canvas-object.selected {
-  box-shadow: 0 0 0 2px var(--destaque, var(--c1)), 0 4px 16px rgba(30,60,90,.18);
+  border-color: var(--destaque, var(--c1));
+  box-shadow: 0 0 0 1.5px var(--destaque, var(--c1)), 0 3px 12px rgba(30,60,90,.14);
 }
 .canvas-object.multi-selected {
-  box-shadow: 0 0 0 2px var(--st-primary-color);
+  box-shadow: 0 0 0 1.5px var(--st-primary-color);
 }
 .canvas-object-selected {
-  position: absolute; top: .35cqw; right: .35cqw; z-index: 5;
-  width: .95cqw; height: .95cqw; padding: 0; border-radius: 50%;
+  position: absolute; top: .3cqw; right: .3cqw; z-index: 5;
+  width: .74cqw; height: .74cqw; padding: 0; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
   background: var(--destaque, var(--c1)); color: #fff;
-  font-size: .55cqw; font-weight: 650; pointer-events: none;
+  font-size: .45cqw; font-weight: 650; pointer-events: none;
 }
 .canvas-object-selected[hidden] { display: none; }
-.canvas-object.chart .canvas-object-label { padding: 0 .7cqw; }
+.canvas-object.chart .canvas-object-label { padding: 0 .45cqw; }
 .canvas-resize-handle {
   position: absolute; right: 0; bottom: 0; width: .85cqw; height: .85cqw;
   min-width: 10px; min-height: 10px; opacity: 0; transition: opacity .12s;
@@ -159,7 +170,7 @@ _CSS = """
   border-bottom-right-radius: inherit; cursor: nwse-resize;
 }
 .canvas-object:hover .canvas-resize-handle,
-.canvas-object.selected .canvas-resize-handle { opacity: .85; }
+.canvas-object.selected .canvas-resize-handle { opacity: .6; }
 .canvas-help { margin: 0.5rem 0 0; line-height: 1.5; }
 """
 
@@ -185,7 +196,9 @@ export default function (component) {
   heading.style.color = palette.foreground || palette.card_foreground || "inherit"
   stage.style.aspectRatio = `${pageWidth} / ${pageHeight}`
   stage.style.backgroundColor = palette.background
-  stage.style.backgroundImage = "none"
+  stage.style.backgroundImage =
+    `linear-gradient(180deg, color-mix(in srgb, ${palette.background} 86%, #fff), ` +
+    `${palette.background} 42%)`
   stage.style.backgroundRepeat = "no-repeat"
   if (data.pattern === "faixa_executiva") {
     stage.style.backgroundImage =
@@ -211,7 +224,7 @@ export default function (component) {
       `radial-gradient(circle at 80% 70%, ${palette.secondary}88, transparent 42%)`
     stage.style.backgroundSize = "100% 100%"
   } else {
-    stage.style.backgroundSize = ""
+    stage.style.backgroundSize = "100% 100%"
   }
 
   const positions = {}
@@ -236,9 +249,12 @@ export default function (component) {
   const clamp = (value, min, max) => Math.min(Math.max(value, min), max)
   const seriesColors = Array.isArray(palette.colors) && palette.colors.length
     ? palette.colors : [palette.accent, palette.secondary || palette.accent]
-  const exampleValues = ["41,20 Mi", "1,40 Mi", "6,74 Mil", "77,43 Mil", "6,98 Mi",
-    "2,23 Mi", "4,21 Mi", "889,50 Mil", "12,28 Mi", "3,57 Mi", "980,10 Mil", "15,02 Mi"]
-  const filterValues = ["+1", "AUG ×", "26 ×", "Todos ×", "Selecionar"]
+  // Valores só de exemplo, redondos e genéricos: mostram o formato
+  // (Mi/Mil, largura do número) sem copiar dado de projeto nenhum.
+  // O valor real vem do modelo, no Power BI.
+  const exampleValues = ["42,10 Mi", "1,25 Mi", "6,80 Mil", "78,40 Mil", "7,15 Mi",
+    "2,40 Mi", "4,35 Mi", "890,00 Mil", "12,50 Mi", "3,60 Mi", "980,00 Mil", "15,00 Mi"]
+  const filterValues = ["+2", "JAN ×", "25 ×", "Todos ×", "Selecionar"]
   const cardIcons = ["▣", "◆", "●", "▲", "⬢", "■", "◈", "⬟", "✦"]
   const kindOf = (item) => {
     const type = String(item.type || "")
@@ -264,6 +280,23 @@ export default function (component) {
   }
   const exampleFor = (item) =>
     exampleValues[(kindIndex.get(item.id) || 0) % exampleValues.length]
+  const fmtOf = (item) => (item.format && typeof item.format === "object" ? item.format : {})
+  // Fonte gravada no visual.json é em pt; na página, 1 pt = 1,333 px.
+  // Converter para cqw mantém a proporção em qualquer largura de tela.
+  const ptCqw = (value, fallback) => {
+    const pt = Number(value) > 0 ? Number(value) : fallback
+    return `${(pt * 133.33 / pageWidth).toFixed(3)}cqw`
+  }
+  // Dentro do SVG o tamanho é na unidade do viewBox: converte o pt
+  // pela largura real do quadro para não inflar legenda/rótulo.
+  const svgPt = (item, value, fallback, viewBoxWidth = 380) => {
+    const pt = Number(value) > 0 ? Number(value) : fallback
+    const width = Math.max(Number(positions[item.id]?.width) || 320, 80)
+    return clamp(pt * 1.333 * viewBoxWidth / width, 8.5, 17).toFixed(1)
+  }
+  const fontStack = (name) => name
+    ? `"${name}", "Segoe UI Variable Text", "Segoe UI", "Noto Sans", Arial, sans-serif`
+    : null
   const legendHtml = (names) =>
     '<div class="canvas-legend">' + names.map((name, i) =>
       `<span><i style="background:var(--c${i + 1})"></i>${name}</span>`).join("") + "</div>"
@@ -278,74 +311,104 @@ export default function (component) {
       wrap.innerHTML =
         `<div class="canvas-filter-box"><b>${value}</b><span>▾</span></div>`
     } else if (kind === "donut") {
+      const fmt = fmtOf(item)
       const second = (kindIndex.get(item.id) || 0) % 2 === 1
-      const bigPct = second ? 99.86 : 72.59
-      const smallPct = second ? 0.14 : 27.41
-      const bigValue = second ? "734" : "5,98 Mi"
-      const smallValue = second ? "1" : "2,26 Mi"
-      const r = 74
+      const bigPct = second ? 99.8 : 72.4
+      const smallPct = second ? 0.2 : 27.6
+      const bigValue = second ? "730" : "5,90 Mi"
+      const smallValue = second ? "2" : "2,25 Mi"
+      const legendBottom = /bottom/i.test(String(fmt.legend_position || ""))
+      const showLegend = fmt.legend_show !== false
+      const showLabels = fmt.labels_show !== false
+      const cx = legendBottom || !showLegend ? 190 : 122
+      const cy = 108
+      const r = 80
       const circumference = 2 * Math.PI * r
       const smallArc = Math.max(circumference * smallPct / 100, 3)
+      const labelSize = svgPt(item, fmt.labels_size, 10)
+      const legendSize = svgPt(item, fmt.legend_size, 10)
+      const pct = (v) => `(${v.toFixed(2).replace(".", ",")}%)`
+      const dataLabels = showLabels
+        ? `<polyline class="canvas-leader" points="${cx - 58},166 ${cx - 80},188 ${cx - 94},188"/>` +
+          `<text class="canvas-donut-label" font-size="${labelSize}" x="${cx - 108}" y="202">${bigValue}</text>` +
+          `<text class="canvas-donut-label" font-size="${labelSize}" x="${cx - 108}" y="216">${pct(bigPct)}</text>` +
+          `<polyline class="canvas-leader" points="${cx - 24},34 ${cx - 40},16 ${cx - 54},16"/>` +
+          `<text class="canvas-donut-label" font-size="${labelSize}" x="${cx - 108}" y="18">${smallValue}</text>` +
+          `<text class="canvas-donut-label" font-size="${labelSize}" x="${cx - 108}" y="32">${pct(smallPct)}</text>`
+        : ""
+      const legendSvg = showLegend && !legendBottom
+        ? `<circle cx="240" cy="68" r="4.6" fill="var(--c1)"/>` +
+          `<text class="canvas-donut-legend-text" font-size="${legendSize}" x="253" y="72">Não</text>` +
+          `<circle cx="240" cy="94" r="4.6" fill="var(--c2)"/>` +
+          `<text class="canvas-donut-legend-text" font-size="${legendSize}" x="253" y="98">Sim</text>`
+        : ""
       wrap.innerHTML =
-        '<div class="canvas-donut-wrap"><svg viewBox="0 0 380 224" preserveAspectRatio="xMidYMid meet">' +
-        `<circle cx="128" cy="112" r="${r}" fill="none" stroke="var(--c1)" stroke-width="37"/>` +
-        `<circle cx="128" cy="112" r="${r}" fill="none" stroke="var(--c2)" stroke-width="37" ` +
+        '<div class="canvas-donut-wrap"><svg viewBox="0 0 380 220" preserveAspectRatio="xMidYMid meet">' +
+        `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--c1)" stroke-width="34"/>` +
+        `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--c2)" stroke-width="34" ` +
         `stroke-dasharray="${smallArc} ${circumference - smallArc}" ` +
-        `transform="rotate(-90 128 112)"/>` +
-        `<polyline class="canvas-leader" points="66,168 44,192 30,192"/>` +
-        `<text class="canvas-donut-label" x="28" y="210">${bigValue} (${String(bigPct).replace(".", ",")}%)</text>` +
-        `<polyline class="canvas-leader" points="104,26 88,12 74,12"/>` +
-        `<text class="canvas-donut-label" x="20" y="14">${smallValue} (${String(smallPct).replace(".", ",")}%)</text>` +
-        `<circle cx="252" cy="76" r="5.5" fill="var(--c1)"/>` +
-        `<text class="canvas-donut-legend-text" x="266" y="81">NÃO</text>` +
-        `<circle cx="252" cy="104" r="5.5" fill="var(--c2)"/>` +
-        `<text class="canvas-donut-legend-text" x="266" y="109">SIM</text>` +
-        "</svg></div>"
+        `transform="rotate(-90 ${cx} ${cy})"/>` +
+        dataLabels + legendSvg +
+        "</svg></div>" +
+        (showLegend && legendBottom ? legendHtml(["Não", "Sim"]) : "")
     } else if (kind === "column") {
+      const fmt = fmtOf(item)
       const second = (kindIndex.get(item.id) || 0) % 2 === 1
       const groups = second
-        ? [[50, 2, "BAIXA"], [31, 3, "ALTA"]]
-        : [[25, 2, "BAIXA"], [21, 2, "ALTA"]]
+        ? [[48, 3, "GRUPO A"], [32, 4, "GRUPO B"]]
+        : [[24, 2, "GRUPO A"], [20, 3, "GRUPO B"]]
       const maxValue = second ? 60 : 30
-      const baseY = 176
-      const plotH = 142
+      const baseY = 182
+      const plotH = 154
+      const dataSize = svgPt(item, fmt.labels_size, 10)
+      const axisSize = svgPt(item, fmt.axis_size, 10)
+      const catSize = svgPt(item, fmt.cat_axis_size, 10)
       let bars = ""
       groups.forEach(([a, b, name], g) => {
-        const x = 92 + g * 150
+        const x = 88 + g * 152
         const hA = a / maxValue * plotH
         const hB = Math.max(b / maxValue * plotH, 3)
-        bars += `<rect x="${x}" y="${baseY - hA}" width="34" height="${hA}" fill="var(--c1)"/>` +
-          `<rect x="${x + 37}" y="${baseY - hB}" width="34" height="${hB}" fill="var(--c2)"/>` +
-          `<text class="canvas-data-label" x="${x + 17}" y="${baseY - hA - 7}" text-anchor="middle">${a}</text>` +
-          `<text class="canvas-data-label" x="${x + 54}" y="${baseY - hB - 7}" text-anchor="middle">${b}</text>` +
-          `<text class="canvas-cat-label" x="${x + 35}" y="194" text-anchor="middle">${name}</text>` +
-          `<text class="canvas-cat-label" x="${x + 35}" y="210" text-anchor="middle">CONFIABILI…</text>`
+        bars += `<rect x="${x}" y="${baseY - hA}" width="30" height="${hA}" fill="var(--c1)"/>` +
+          `<rect x="${x + 34}" y="${baseY - hB}" width="30" height="${hB}" fill="var(--c2)"/>` +
+          (fmt.labels_show === false ? "" :
+            `<text class="canvas-data-label" font-size="${dataSize}" x="${x + 15}" y="${baseY - hA - 6}" text-anchor="middle">${a}</text>` +
+            `<text class="canvas-data-label" font-size="${dataSize}" x="${x + 49}" y="${baseY - hB - 6}" text-anchor="middle">${b}</text>`) +
+          `<text class="canvas-cat-label" font-size="${catSize}" x="${x + 32}" y="197" text-anchor="middle">${name}</text>` +
+          `<text class="canvas-cat-label" font-size="${catSize}" x="${x + 32}" y="211" text-anchor="middle">CATEGORIA…</text>`
       })
       const ticks = second ? [0, 20, 40] : [0, 10, 20]
       wrap.innerHTML = '<div class="canvas-plot"><svg viewBox="0 0 380 216" preserveAspectRatio="none">' +
         ticks.map((v) => {
           const y = baseY - v / maxValue * plotH
-          return `<line class="canvas-grid-line" x1="46" x2="368" y1="${y}" y2="${y}"/>` +
-            `<text class="canvas-axis-label" x="40" y="${y + 5}" text-anchor="end">${v}</text>`
+          return (fmt.grid_show === false ? "" :
+              `<line class="canvas-grid-line" x1="44" x2="368" y1="${y}" y2="${y}"/>`) +
+            `<text class="canvas-axis-label" font-size="${axisSize}" x="38" y="${y + 4}" text-anchor="end">${v}</text>`
         }).join("") +
-        bars + "</svg></div>" + legendHtml(["Aerea", "Maritimo"])
+        bars + "</svg></div>" +
+        (fmt.legend_show === false ? "" : legendHtml(["Série A", "Série B"]))
     } else if (kind === "bar") {
+      const fmt = fmtOf(item)
+      const dataSize = svgPt(item, fmt.labels_size, 10)
+      const axisSize = svgPt(item, fmt.axis_size, 10)
+      const catSize = svgPt(item, fmt.cat_axis_size, 10)
       wrap.innerHTML = '<div class="canvas-plot"><svg viewBox="0 0 380 216" preserveAspectRatio="none">' +
-        [46, 206].map((x) =>
-          `<line class="canvas-grid-line" x1="${x}" x2="${x}" y1="18" y2="178"/>`).join("") +
-        `<text class="canvas-cat-label" x="38" y="104" text-anchor="end">0-3</text>` +
-        `<rect x="46" y="72" width="208" height="52" fill="var(--c1)"/>` +
-        `<text class="canvas-data-label" x="262" y="104">65</text>` +
+        (fmt.grid_show === false ? "" : [48, 223].map((x) =>
+          `<line class="canvas-grid-line" x1="${x}" x2="${x}" y1="22" y2="188"/>`).join("")) +
+        `<text class="canvas-cat-label" font-size="${catSize}" x="40" y="113" text-anchor="end">0–3</text>` +
+        `<rect x="48" y="84" width="228" height="50" fill="var(--c1)"/>` +
+        (fmt.labels_show === false ? "" :
+          `<text class="canvas-data-label" font-size="${dataSize}" x="284" y="113">64</text>`) +
         [0, 50].map((v, i) =>
-          `<text class="canvas-axis-label" x="${46 + i * 160}" y="198" text-anchor="middle">${v}</text>`).join("") +
+          `<text class="canvas-axis-label" font-size="${axisSize}" x="${48 + i * 175}" y="206" text-anchor="middle">${v}</text>`).join("") +
         "</svg></div>"
     } else if (kind === "line") {
+      const fmt = fmtOf(item)
       wrap.innerHTML = '<div class="canvas-plot"><svg viewBox="0 0 380 178" preserveAspectRatio="none">' +
-        [30, 70, 110, 150].map((y) =>
-          `<line class="canvas-grid-line" x1="44" x2="372" y1="${y}" y2="${y}"/>`).join("") +
+        (fmt.grid_show === false ? "" : [30, 70, 110, 150].map((y) =>
+          `<line class="canvas-grid-line" x1="44" x2="372" y1="${y}" y2="${y}"/>`).join("")) +
         '<polyline points="52,128 110,92 168,108 226,58 284,76 360,38" fill="none" ' +
         'stroke="var(--c1)" stroke-width="4" stroke-linejoin="round"/></svg></div>' +
-        legendHtml(["Série A"])
+        (fmt.legend_show === false ? "" : legendHtml(["Série A"]))
     } else if (kind === "table") {
       wrap.innerHTML = '<div class="canvas-preview-rows">' +
         [92, 76, 84, 64, 72].map((w) => `<i style="width:${w}%"></i>`).join("") + "</div>"
@@ -378,31 +441,97 @@ export default function (component) {
     node.style.zIndex = item.id === selectedId
       ? "10000"
       : String(position.z ?? 0)
-    node.style.backgroundColor =
-      item.kind === "filter" && data.pattern === "faixa_executiva"
-        ? palette.secondary
-        : palette.surface
-    node.style.color =
-      item.kind === "filter" && data.pattern === "faixa_executiva"
-        ? "#FFFFFF"
-        : (palette.card_foreground || palette.foreground)
-    node.style.setProperty("--c1", seriesColors[0])
-    node.style.setProperty("--c2", seriesColors[1] || seriesColors[0])
+    // Formatação gravada no visual.json manda; sem ela, vale a paleta
+    // do conceito (é o que o tema aplicaria no Power BI).
+    const fmt = fmtOf(item)
+    const faixaFilter = item.kind === "filter" && data.pattern === "faixa_executiva"
+    const surface = fmt.background_show === false
+      ? "transparent"
+      : (fmt.background || palette.surface || "#FFFFFF")
+    const transparency = clamp(Number(fmt.background_transparency) || 0, 0, 100)
+    node.style.backgroundColor = faixaFilter
+      ? palette.secondary
+      : (transparency > 0 && surface !== "transparent"
+          ? `color-mix(in srgb, ${surface} ${100 - transparency}%, transparent)`
+          : surface)
+    node.style.color = faixaFilter
+      ? "#FFFFFF"
+      : (palette.card_foreground || palette.foreground)
+    const ownSeries = Array.isArray(fmt.series_colors) ? fmt.series_colors : []
+    node.style.setProperty("--c1", ownSeries[0] || seriesColors[0])
+    node.style.setProperty("--c2", ownSeries[1] || seriesColors[1] || seriesColors[0])
     node.style.setProperty("--destaque", palette.accent || seriesColors[0])
     node.style.setProperty("--muted", palette.muted || palette.border_color || "#9db8d2")
     node.style.setProperty("--surface", palette.surface || "#FFFFFF")
-    node.style.setProperty("--title", palette.title_color || palette.card_foreground || "inherit")
-    node.style.borderColor =
-      item.id === selectedId
-        ? (palette.accent || seriesColors[0])
-        : (palette.border_color || palette.muted)
-    node.style.borderRadius = `min(${palette.radius ?? 10}px, 0.52cqw)`
-    const labelNode = node.querySelector(".canvas-object-label")
-    if (labelNode && palette.title_font) {
-      labelNode.style.fontFamily =
-        `"${palette.title_font}", Georgia, "Segoe UI", sans-serif`
+    const titleColor = fmt.title_color || palette.title_color ||
+      palette.card_foreground || "inherit"
+    node.style.setProperty("--title",
+      titleColor === "inherit" ? titleColor
+        : `color-mix(in srgb, ${titleColor} 90%, ${palette.surface || "#fff"})`)
+    node.style.setProperty("--border",
+      fmt.border_show === false ? "transparent"
+        : (fmt.border || palette.border_color || palette.muted || "#9db8d2"))
+    node.style.borderWidth =
+      `${clamp(Number(fmt.border_width) || 1, 1, 1.5)}px`
+    const radius = Number(fmt.radius) > 0 ? Number(fmt.radius) : (palette.radius ?? 10)
+    node.style.borderRadius =
+      `min(${(radius * 100 / pageWidth).toFixed(3)}cqw, 0.72cqw)`
+    node.style.setProperty("--title-size", ptCqw(fmt.title_size, 13))
+    const titleFont = fmt.title_font || palette.title_font || ""
+    node.style.setProperty("--title-weight",
+      /bold/i.test(titleFont) && !/semibold/i.test(titleFont) ? "700" : "600")
+    node.style.setProperty("--card-label-size", ptCqw(fmt.card_label_size, 11))
+    if (fmt.card_label_color) node.style.setProperty("--card-label-color", fmt.card_label_color)
+    // Valor do cartão: tamanho gravado, mas encolhendo para caber no
+    // quadro (é o que o Power BI faz) em vez de cortar com reticências.
+    const widthCqw = position.width / pageWidth * 100
+    const heightCqw = position.height / pageWidth * 100
+    const valueCqw = Math.min(
+      (Number(fmt.value_size) > 0 ? Number(fmt.value_size) : 28) * 133.33 / pageWidth,
+      widthCqw * 0.155,
+      heightCqw * 0.36,
+    )
+    node.style.setProperty("--value-size", `${valueCqw.toFixed(3)}cqw`)
+    if (fmt.value_color) node.style.setProperty("--value-color", fmt.value_color)
+    node.style.setProperty("--filter-label-size", ptCqw(fmt.filter_label_size, 11))
+    if (fmt.filter_label_color) {
+      node.style.setProperty("--filter-label-color", fmt.filter_label_color)
     }
-    node.classList.toggle("tiny", position.height < 170 || position.width < 230)
+    node.style.setProperty("--filter-value-size", ptCqw(fmt.filter_value_size, 11))
+    if (fmt.filter_value_color) {
+      node.style.setProperty("--filter-value-color", fmt.filter_value_color)
+    }
+    if (fmt.filter_box_background) {
+      node.style.setProperty("--filter-box-background", fmt.filter_box_background)
+    }
+    if (fmt.filter_box_border) {
+      node.style.setProperty("--filter-box-border", fmt.filter_box_border)
+    }
+    if (Number(fmt.filter_box_radius) > 0) {
+      node.style.setProperty("--filter-box-radius",
+        `min(${(Number(fmt.filter_box_radius) * 100 / pageWidth).toFixed(3)}cqw, 0.6cqw)`)
+    }
+    node.style.setProperty("--legend-size", ptCqw(fmt.legend_size, 10))
+    if (fmt.legend_color) node.style.setProperty("--legend-color", fmt.legend_color)
+    if (fmt.labels_color) node.style.setProperty("--labels-color", fmt.labels_color)
+    if (fmt.axis_color) node.style.setProperty("--axis-color", fmt.axis_color)
+    if (fmt.cat_axis_color) node.style.setProperty("--cat-axis-color", fmt.cat_axis_color)
+    if (fmt.grid_color) node.style.setProperty("--grid-color", fmt.grid_color)
+    const labelNode = node.querySelector(".canvas-object-label")
+    if (labelNode) {
+      const stack = fontStack(titleFont)
+      if (stack) labelNode.style.fontFamily = stack
+      if (fmt.title_align) labelNode.style.textAlign = String(fmt.title_align).toLowerCase()
+      const kind = kindOf(item)
+      labelNode.hidden = kind === "textbox" || kind === "button" || kind === "shape" ||
+        fmt.title_show === false ||
+        (kind === "card" && fmt.card_label_show === false)
+    }
+    const valueNode = node.querySelector(".canvas-card-value")
+    if (valueNode && fmt.value_font) valueNode.style.fontFamily = fontStack(fmt.value_font)
+    // Cartão/filtro baixo não é "objeto pequeno": só encolhe de verdade
+    // quem é estreito e baixo ao mesmo tempo.
+    node.classList.toggle("tiny", position.height < 90 && position.width < 200)
     node.classList.toggle("selected", item.id === selectedId)
     node.classList.toggle("multi-selected", selectedIds.includes(item.id) && item.id !== selectedId)
     const badge = node.querySelector(".canvas-object-selected")
@@ -427,7 +556,9 @@ export default function (component) {
       const icon = document.createElement("span")
       icon.className = "canvas-card-icon"
       icon.textContent = cardIcons[(kindIndex.get(item.id) || 0) % cardIcons.length]
-      icon.style.color = seriesColors[(kindIndex.get(item.id) || 0) % seriesColors.length]
+      const own = fmtOf(item).series_colors
+      icon.style.color = (Array.isArray(own) && own[0]) ||
+        seriesColors[(kindIndex.get(item.id) || 0) % seriesColors.length]
       const name = document.createElement("span")
       name.className = "canvas-card-name"
       name.textContent = item.label
