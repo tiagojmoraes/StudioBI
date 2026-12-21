@@ -130,7 +130,8 @@ _CSS = """
   outline-offset: 2px;
 }
 .canvas-object.selected {
-  box-shadow: 0 0 0 2px var(--accent, #00F5FF), 0 0 22px var(--accent, #00F5FF),
+  box-shadow: 0 0 0 2px var(--destaque, var(--accent, #00F5FF)),
+    0 0 22px var(--destaque, var(--accent, #00F5FF)),
     0 10px 28px rgba(0,0,0,.45);
 }
 .canvas-object.multi-selected {
@@ -207,21 +208,25 @@ export default function (component) {
   stage.style.aspectRatio = `${pageWidth} / ${pageHeight}`
   stage.style.backgroundColor = palette.background
   stage.style.backgroundImage = "none"
+  stage.style.backgroundRepeat = "no-repeat"
   if (data.pattern === "faixa_executiva") {
     stage.style.backgroundImage =
       `linear-gradient(to bottom, ${palette.header} 0 7.3%, ` +
       `${palette.secondary} 7.3% 17.5%, ${palette.accent} 17.5% 18%, ` +
       `${palette.background} 18% 100%)`
+    stage.style.backgroundSize = "100% 100%"
   } else if (data.pattern === "grade_sutil") {
     stage.style.backgroundImage =
       "linear-gradient(#64748b14 1px, transparent 1px), " +
       "linear-gradient(90deg, #64748b14 1px, transparent 1px)"
     stage.style.backgroundSize = "24px 24px"
+    stage.style.backgroundRepeat = "repeat"
   } else if (data.pattern === "neon_grid") {
     stage.style.backgroundImage =
       "linear-gradient(#00F5FF22 1px, transparent 1px), " +
       "linear-gradient(90deg, #00F5FF22 1px, transparent 1px)"
     stage.style.backgroundSize = "32px 32px"
+    stage.style.backgroundRepeat = "repeat"
   } else if (data.pattern === "holografico") {
     stage.style.backgroundImage =
       `radial-gradient(circle at 20% 20%, ${palette.accent}22, transparent 34%), ` +
@@ -316,13 +321,14 @@ export default function (component) {
         ? "#FFFFFF"
         : (palette.card_foreground || palette.foreground)
     node.style.setProperty("--accent", accentFor(item))
+    node.style.setProperty("--destaque", palette.accent || accentFor(item))
     const series = Array.isArray(palette.colors) && palette.colors.length
       ? palette.colors : [palette.accent]
     series.slice(0, 4).forEach((color, i) =>
       node.style.setProperty(`--c${i + 1}`, color))
     node.style.borderColor =
       item.id === selectedId
-        ? accentFor(item)
+        ? (palette.accent || accentFor(item))
         : (palette.border_color || palette.muted)
     node.style.borderRadius = `${palette.radius ?? 12}px`
     const labelNode = node.querySelector(".canvas-object-label")

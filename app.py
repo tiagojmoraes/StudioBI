@@ -238,11 +238,17 @@ def _set_editor_state(
     selected_widget_key: str,
     selected_id: str | None,
     positions: dict[str, dict[str, int | float]],
+    selected_ids: list[str] | None = None,
 ) -> None:
+    if selected_ids is None:
+        selected_ids = [selected_id] if selected_id is not None else []
+    selected_ids = [visual_id for visual_id in selected_ids if visual_id in positions]
+    if selected_id is not None and selected_id in positions and selected_id not in selected_ids:
+        selected_ids = [selected_id, *selected_ids]
     st.session_state[canvas_key] = {
         "editor_state": {
             "selected_id": selected_id,
-            "selected_ids": [selected_id] if selected_id is not None else [],
+            "selected_ids": selected_ids,
             "positions": positions,
         }
     }
@@ -330,12 +336,52 @@ def _sync_palette_accent() -> None:
     st.session_state["accent_choice"] = PALETTES[palette_key]["accent"]
 
 
+_CONFIG_KEYS = (
+    "layout_choice",
+    "pattern_choice",
+    "palette_choice",
+    "accent_choice",
+    "margin_choice",
+    "gap_choice",
+)
+
+
+def _config_snapshot_key(canvas_key: str) -> str:
+    return f"{canvas_key}_config_baseline"
+
+
+def _remember_config_baseline(canvas_key: str) -> None:
+    """Guarda as configurações como estavam ao abrir a página.
+
+    Descartar o rascunho volta para este estado, junto com as posições
+    que estão no projeto. Salvar posições atualiza o retrato.
+    """
+    key = _config_snapshot_key(canvas_key)
+    if key not in st.session_state:
+        st.session_state[key] = {
+            config_key: st.session_state.get(config_key)
+            for config_key in _CONFIG_KEYS
+        }
+
+
+def _update_config_baseline(canvas_key: str) -> None:
+    st.session_state[_config_snapshot_key(canvas_key)] = {
+        config_key: st.session_state.get(config_key)
+        for config_key in _CONFIG_KEYS
+    }
+
+
 def _reset_page(
     canvas_key: str,
     selected_widget_key: str,
     first_visual_id: str | None,
     baseline: dict[str, dict[str, int | float]],
 ) -> None:
+    snapshot = st.session_state.get(_config_snapshot_key(canvas_key))
+    if isinstance(snapshot, dict):
+        for config_key in _CONFIG_KEYS:
+            if snapshot.get(config_key) is not None:
+                st.session_state[config_key] = snapshot[config_key]
     _set_editor_state(
         canvas_key,
         selected_widget_key,
@@ -352,6 +398,11 @@ def _auto_arrange(
     first_visual_id: str | None,
     baseline: dict[str, dict[str, int | float]],
 ) -> None:
+    """Reorganiza o rascunho com as configurações atuais, sem gravar.
+
+    É o que acontece ao mudar arrumação, fundo, margem ou espaçamento:
+    a prévia responde na hora e só o salvar grava no projeto.
+    """
     try:
         positions = calculate_page_layout(
             report_dir,
@@ -366,11 +417,19 @@ def _auto_arrange(
         return
     merged = {visual_id: dict(position) for visual_id, position in baseline.items()}
     merged.update(positions)
+    state = st.session_state.get(canvas_key, {})
+    editor_state = state.get("editor_state", {}) if isinstance(state, dict) else {}
+    selected_id = editor_state.get("selected_id") if isinstance(editor_state, dict) else None
+    selected_ids = editor_state.get("selected_ids") if isinstance(editor_state, dict) else None
+    if selected_id not in merged:
+        selected_id = first_visual_id
+        selected_ids = None
     _set_editor_state(
         canvas_key,
         selected_widget_key,
-        first_visual_id,
+        selected_id,
         merged,
+        selected_ids if isinstance(selected_ids, list) else None,
     )
     st.session_state.pop("studio_action_error", None)
 
@@ -871,7 +930,31 @@ tab_layout, tab_conceitos, tab_objetos, tab_json = st.tabs(
 
 with tab_layout:
     st.subheader("Layout da página")
-    st.caption("Arraste os quadros, redimensione pela alça e salve quando estiver pronto.")
+    st.caption(
+        "Mudar arrumação, fundo, margem ou espaçamento reorganiza a prévia "
+        "na hora, como rascunho. Paleta e fundo recolorem a prévia; gravar "
+        "a aparência é na aba Conceitos. Nada grava no projeto antes de "
+        "você salvar."
+    )
+    _margin_cap = max(min(page_width, page_height) // 2 - 1, 0)
+    _gap_cap = max(min(page_width, page_height) // 2, 0)
+    st.session_state.setdefault("layout_choice", _LAYOUT_OPTIONS[0])
+    st.session_state.setdefault("pattern_choice", "neon_grid")
+    st.session_state.setdefault("palette_choice", _PALETTE_OPTIONS[0])
+    st.session_state.setdefault(
+        "accent_choice", PALETTES[st.session_state["palette_choice"]]["accent"]
+    )
+    st.session_state.setdefault("margin_choice", min(24, _margin_cap))
+    st.session_state.setdefault("gap_choice", min(14, _gap_cap))
+    _remember_config_baseline(canvas_key)
+    _config_args = (
+        report_dir,
+        page_id,
+        canvas_key,
+        selected_widget_key,
+        visuals[0]["id"] if visuals else None,
+        baseline,
+    )
     toolbar = st.columns([1.1, 1.1, 1, 1])
     with toolbar[0]:
         layout_choice = st.selectbox(
@@ -879,14 +962,19 @@ with tab_layout:
             options=_LAYOUT_OPTIONS,
             format_func=lambda value: LAYOUTS[value],
             key="layout_choice",
+            on_change=_auto_arrange,
+            args=_config_args,
+            help="Reorganiza os quadros na prévia na hora. Só grava ao salvar.",
         )
     with toolbar[1]:
         pattern_choice = st.selectbox(
             "Fundo da página",
             options=_PATTERN_OPTIONS,
-            index=_PATTERN_OPTIONS.index("neon_grid"),
             format_func=lambda value: PATTERNS[value],
             key="pattern_choice",
+            on_change=_auto_arrange,
+            args=_config_args,
+            help="Muda o fundo da prévia na hora e encaixa os quadros nele. Gravar o fundo é na aba Conceitos.",
         )
     with toolbar[2]:
         palette_choice = st.selectbox(
@@ -895,6 +983,7 @@ with tab_layout:
             format_func=lambda value: PALETTES[value]["label"],
             key="palette_choice",
             on_change=_sync_palette_accent,
+            help="Recolore a prévia na hora. Gravar a paleta é na aba Conceitos.",
         )
     with toolbar[3]:
         st.metric("Tamanho da página", f"{page_width} × {page_height}")
@@ -916,23 +1005,27 @@ with tab_layout:
             st.number_input(
                 "Margem (px)",
                 min_value=0,
-                max_value=max(min(page_width, page_height) // 2 - 1, 0),
-                value=min(24, max(min(page_width, page_height) // 2 - 1, 0)),
+                max_value=_margin_cap,
                 key="margin_choice",
+                on_change=_auto_arrange,
+                args=_config_args,
+                help="Reorganiza a prévia na hora. Só grava ao salvar.",
             )
         with settings[1]:
             st.number_input(
                 "Espaçamento (px)",
                 min_value=0,
-                max_value=max(min(page_width, page_height) // 2, 0),
-                value=min(14, max(min(page_width, page_height) // 2, 0)),
+                max_value=_gap_cap,
                 key="gap_choice",
+                on_change=_auto_arrange,
+                args=_config_args,
+                help="Reorganiza a prévia na hora. Só grava ao salvar.",
             )
         with settings[2]:
             accent_color = st.color_picker(
                 "Cor de destaque",
-                value=PALETTES[palette_choice]["accent"],
                 key="accent_choice",
+                help="Muda o destaque da prévia na hora.",
             )
         with settings[3]:
             report_title = st.text_input(
@@ -966,7 +1059,7 @@ with tab_layout:
             disabled=not visuals,
             on_click=_reset_page,
             args=(canvas_key, selected_widget_key, first_visual_id, baseline),
-            help="Restaura as posições que estão atualmente no arquivo PBIR.",
+            help="Volta posições e configurações ao estado em que a página foi aberta (ou ao último salvar).",
         )
     with actions[2]:
         st.caption(
@@ -990,7 +1083,7 @@ with tab_layout:
         for visual in visuals
     ]
     layout_canvas(
-        page_title=page["name"],
+        page_title=report_title.strip() or page["name"],
         page_width=page_width,
         page_height=page_height,
         objects=canvas_objects,
@@ -1186,6 +1279,7 @@ with tab_layout:
                 st.session_state[f"{canvas_key}_baseline_signature"] = _signature(
                     draft_positions
                 )
+                _update_config_baseline(canvas_key)
                 if backup_path:
                     st.success(
                         f"{updated_count} visual(is) atualizado(s). Backup: {backup_path}"
@@ -1218,6 +1312,7 @@ with tab_layout:
                     st.session_state[f"{saved_canvas_key}_baseline_signature"] = _signature(
                         drafts_by_page[saved_page_id]
                     )
+                    _update_config_baseline(saved_canvas_key)
                 updated_count = sum(updated_by_page.values())
                 if backup_path:
                     st.success(
