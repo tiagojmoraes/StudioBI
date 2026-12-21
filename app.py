@@ -23,7 +23,6 @@ from objects_workbench import (
     inventory,
     parse_complete_document,
 )
-from layout_io import build_layout_document, parse_layout_document
 from layout_workbench import (
     CANVAS_HEIGHT,
     CONCEPTS,
@@ -50,7 +49,6 @@ _POSITION_FIELDS = ("x", "y", "width", "height")
 _PALETTE_OPTIONS = tuple(PALETTES)
 _LAYOUT_OPTIONS = tuple(LAYOUTS)
 _PATTERN_OPTIONS = tuple(PATTERNS)
-_LAYOUT_UPLOAD_KEY = "layout_json_upload"
 _VISUAL_TYPE_LABELS = {
     "card": "Cartão KPI",
     "slicer": "Filtro",
@@ -452,59 +450,6 @@ def _match_sizes(
         state["editor_state"]["selected_ids"] = selected_ids
         st.session_state[canvas_key] = state
     st.session_state.pop("studio_action_error", None)
-
-
-def _import_all_pages(
-    report_dir: Path,
-    pages: list[dict[str, Any]],
-    baseline_by_page: dict[str, dict[str, dict[str, int | float]]],
-    active_page_id: str,
-    active_selected_key: str,
-) -> None:
-    uploaded_file = st.session_state.get(_LAYOUT_UPLOAD_KEY)
-    if uploaded_file is None:
-        st.session_state["layout_import_error"] = "Selecione um arquivo JSON para importar."
-        return
-    try:
-        imported_positions = parse_layout_document(
-            uploaded_file.getvalue(),
-            pages,
-            baseline_by_page,
-        )
-    except (OSError, ValueError) as error:
-        st.session_state["layout_import_error"] = str(error)
-        st.session_state.pop("layout_import_success", None)
-        return
-
-    for page in pages:
-        page_id = page["id"]
-        canvas_key = _canvas_key_for_page(report_dir, page_id)
-        state = st.session_state.get(canvas_key, {})
-        editor_state = state.get("editor_state", {}) if isinstance(state, dict) else {}
-        selected_id = (
-            editor_state.get("selected_id")
-            if isinstance(editor_state, dict)
-            else None
-        )
-        if not isinstance(selected_id, str) or selected_id not in imported_positions[page_id]:
-            selected_id = page["visuals"][0]["id"] if page["visuals"] else None
-        st.session_state[canvas_key] = {
-            "editor_state": {
-                "selected_id": selected_id,
-                "positions": imported_positions[page_id],
-            }
-        }
-        st.session_state[f"{canvas_key}_baseline_signature"] = _signature(
-            baseline_by_page[page_id]
-        )
-
-    active_canvas_key = _canvas_key_for_page(report_dir, active_page_id)
-    _sync_inspector(active_canvas_key, active_selected_key)
-    st.session_state["layout_import_success"] = (
-        f"Layout importado como rascunho para {len(pages)} página(s). "
-        "Revise e salve quando estiver pronto."
-    )
-    st.session_state.pop("layout_import_error", None)
 
 
 def _font_stack(font_name: str) -> str:
@@ -1660,9 +1605,9 @@ if _inventory is not None:
 
 st.subheader("Levar e trazer o layout em JSON")
 st.caption(
-    "Exportação completa (v2): constam TODOS os objetos — páginas, visuais de "
+    "Exportação completa: constam TODOS os objetos — páginas, visuais de "
     "qualquer tipo, grupos e filhos, bookmarks, tema e recursos (binário só "
-    "referenciado). A v1 antiga, só de posições, continua importável como rascunho."
+    "referenciado)."
 )
 try:
     _complete_document = build_complete_document(report_dir, drafts_by_page)
@@ -1713,46 +1658,3 @@ with _complete_cols[2]:
             st.rerun()
         except (OSError, ValueError) as error:
             st.error(f"Não foi possível importar a exportação completa: {error}")
-st.caption(
-    "Abaixo, o layout v1 só de posições, para compatibilidade com o JSON que você já usa."
-)
-transfer_columns = st.columns([1, 1.5, 1])
-layout_document = build_layout_document(
-    pages,
-    drafts_by_page,
-    report_dir.name,
-)
-layout_json = json.dumps(layout_document, ensure_ascii=False, indent=2).encode("utf-8")
-with transfer_columns[0]:
-    st.download_button(
-        "Exportar layout JSON",
-        data=layout_json,
-        file_name=f"{report_dir.name}_layout.json",
-        mime="application/json",
-        key="download_layout_json",
-        on_click="ignore",
-        help="Exporta as posições do rascunho de todas as páginas.",
-    )
-with transfer_columns[1]:
-    uploaded_file = st.file_uploader(
-        "Arquivo de layout (.json)",
-        type=["json"],
-        key=_LAYOUT_UPLOAD_KEY,
-        max_upload_size=10,
-        help="Importe um JSON exportado pelo Layout BI Studio para todas as páginas.",
-    )
-with transfer_columns[2]:
-    st.button(
-        "Importar como rascunho",
-        key="import_layout_json",
-        disabled=uploaded_file is None,
-        on_click=_import_all_pages,
-        args=(report_dir, pages, baseline_by_page, page_id, selected_widget_key),
-    )
-
-import_error = st.session_state.pop("layout_import_error", None)
-import_success = st.session_state.pop("layout_import_success", None)
-if import_error:
-    st.error(f"Não foi possível importar o layout: {import_error}")
-if import_success:
-    st.success(import_success)
