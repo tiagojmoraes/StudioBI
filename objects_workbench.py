@@ -11,22 +11,28 @@ diagnóstico.
 Exportação v2 (mesmo formato "layout-bi-studio", version 2): constam
 todos os objetos com o documento PBIR inteiro de cada um
 (`document`), posição, formatação, ação, grupo/pai, bookmark e
-opções, página, tema e recursos. Binário (imagem/fundo) NÃO vai
-dentro do JSON: vai referenciado pelo recurso registrado, com
-caminho e tamanho, e isso está escrito no próprio JSON.
-Importar a v2 reconstrói os arquivos PBIR; importar a v1 antiga
-continua funcionando pelo caminho de posições (layout_io).
+opções, página, tema e recursos. Imagem/fundo vai EMBUTIDO no
+JSON, em base64 (content_base64, com nome, tipo, tamanho e
+sha256), para a exportação sair completa sozinha. Importar a v2
+reconstrói os arquivos PBIR e recria o arquivo de cada recurso
+em StaticResources/, com o registro em report.json. Recurso
+registrado sem arquivo no projeto consta com aviso, sem conteúdo
+fingido. Importar a v1 antiga continua funcionando pelo caminho
+de posições (layout_io).
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
 import copy
 import hashlib
 import json
+import mimetypes
 import re
 import shutil
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 COMPLETE_FORMAT = "layout-bi-studio"
@@ -429,14 +435,19 @@ def _load_resources(
     report: dict[str, Any],
     diagnostics: list[str],
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-    registered: dict[str, dict[str, Any]] = {}
+    # Registro: (pacote, caminho dentro do pacote) -> dados do item.
+    # Ex.: StaticResources/RegisteredResources/logo.png fica
+    # registrado como pacote "RegisteredResources", path "logo.png".
+    registered: dict[tuple[str, str], dict[str, Any]] = {}
     for package in report.get("resourcePackages") or []:
         if not isinstance(package, dict):
             continue
+        package_name = str(package.get("name") or "RegisteredResources")
         for item in package.get("items") or []:
             if isinstance(item, dict) and isinstance(item.get("path"), str):
-                registered[item["path"]] = {
-                    "package": package.get("name"),
+                registered[(package_name, item["path"])] = {
+                    "package": package_name,
+                    "package_type": package.get("type"),
                     "name": item.get("name"),
                     "type": item.get("type"),
                 }
@@ -448,24 +459,31 @@ def _load_resources(
         if static_root.is_dir()
         else []
     )
-    seen_paths = set()
+    seen: set[tuple[str, str]] = set()
     for path in files:
         relative = path.relative_to(static_root).as_posix()
-        # resourcePackages usa caminho dentro do pacote
-        # (RegisteredResources/<arquivo> -> path "<arquivo>").
-        package_relative = relative.split("/", 1)[1] if "/" in relative else relative
-        entry = registered.get(package_relative) or registered.get(relative)
-        seen_paths.add(package_relative)
+        parts = relative.split("/", 1)
+        package_name = parts[0] if len(parts) == 2 else "RegisteredResources"
+        package_path = parts[1] if len(parts) == 2 else relative
+        entry = registered.get((package_name, package_path))
+        if entry is not None:
+            seen.add((package_name, package_path))
         item = {
             "path": f"StaticResources/{relative}",
             "name": path.name,
             "size": path.stat().st_size,
+            "content_type": mimetypes.guess_type(path.name)[0],
             "registered": entry is not None,
-            "package": (entry or {}).get("package"),
+            "package": (entry or {}).get("package") or package_name,
+            "package_type": (entry or {}).get("package_type"),
+            "package_path": package_path,
+            "registered_name": (entry or {}).get("name"),
             "type": (entry or {}).get("type"),
+            "file_present": True,
+            "embedded_in_export": True,
             "binary_note": (
-                "Arquivo fica no projeto; o JSON só referencia o recurso, "
-                "não embute o binário."
+                "Imagem/fundo vai embutido na exportação completa, "
+                "em base64; importar recria este arquivo no projeto."
             ),
         }
         if entry is None:
@@ -484,13 +502,35 @@ def _load_resources(
                     "path": item["path"],
                     "document": document,
                 }
-    for path_name in registered:
-        if path_name not in seen_paths:
-            diagnostics.append(
-                f"Recurso registrado sem arquivo no projeto: {path_name}"
-            )
+    # Registrado mas sem arquivo: consta na lista com aviso, sem
+    # conteúdo fingido (nada para embutir).
+    for (package_name, package_path), entry in sorted(registered.items()):
+        if (package_name, package_path) in seen:
+            continue
+        relative = f"{package_name}/{package_path}"
+        diagnostics.append(
+            f"Recurso registrado sem arquivo no projeto: {package_path}"
+        )
+        resources.append({
+            "path": f"StaticResources/{relative}",
+            "name": PurePosixPath(package_path).name,
+            "size": None,
+            "content_type": mimetypes.guess_type(package_path)[0],
+            "registered": True,
+            "package": package_name,
+            "package_type": entry.get("package_type"),
+            "package_path": package_path,
+            "registered_name": entry.get("name"),
+            "type": entry.get("type"),
+            "file_present": False,
+            "embedded_in_export": False,
+            "binary_note": (
+                "Recurso registrado sem arquivo no projeto: consta o "
+                "aviso e não há conteúdo para embutir na exportação."
+            ),
+            "diagnostic": "Recurso registrado sem arquivo no projeto.",
+        })
     return resources, theme
-
 
 def build_complete_document(
     report_dir: Path,
@@ -542,6 +582,35 @@ def build_complete_document(
             "document": page["document"],
             "diagnostics": page["diagnostics"],
         })
+    # Imagem/fundo EMBUTIDO: cada recurso com arquivo vai dentro do
+    # JSON em base64, com nome, tipo, tamanho e sha256, para a
+    # exportação sair completa sozinha. Sem arquivo, vai só o aviso.
+    resources = []
+    report_root = report_dir.expanduser().resolve()
+    for resource in data["resources"]:
+        exported_resource = dict(resource)
+        file_path = report_root / resource["path"]
+        if resource.get("file_present") and file_path.is_file():
+            content = file_path.read_bytes()
+            exported_resource.update({
+                "size": len(content),
+                "content_type": (
+                    mimetypes.guess_type(resource["name"])[0]
+                    or resource.get("content_type")
+                ),
+                "content_encoding": "base64",
+                "content_base64": base64.b64encode(content).decode("ascii"),
+                "sha256": hashlib.sha256(content).hexdigest(),
+                "embedded_in_export": True,
+            })
+        else:
+            exported_resource.update({
+                "content_encoding": None,
+                "content_base64": None,
+                "sha256": None,
+                "embedded_in_export": False,
+            })
+        resources.append(exported_resource)
     return {
         "format": COMPLETE_FORMAT,
         "version": COMPLETE_VERSION,
@@ -550,12 +619,19 @@ def build_complete_document(
         "report": data["report"],
         "instructions": (
             "Exportação completa: constam TODOS os objetos do BI "
-            "(páginas, visuais de qualquer tipo, grupos e filhos, "
-            "bookmarks, tema e recursos). Edite posição, texto, cor, "
-            "ação e opções; mantenha os IDs. Imagem/fundo binário não "
-            "vai dentro deste JSON: vai referenciado pelo recurso "
-            "registrado em resources[]. Objeto removido desta lista é "
-            "excluído ao importar; objeto novo com document válido é criado."
+            "(páginas, visuais de qualquer tipo de gráfico — donut, "
+            "linha, área, mapa, tabela, matriz, funil, cascata, "
+            "medidor, KPI, personalizado etc. —, grupos e filhos, "
+            "bookmarks, tema e recursos), porque vai o documento "
+            "completo de cada objeto. Edite posição, texto, cor, "
+            "ação e opções; mantenha os IDs. Imagem/fundo vai "
+            "EMBUTIDO neste JSON, em base64 em "
+            "resources[].content_base64 (com nome, tipo e tamanho); "
+            "importar recria o arquivo do recurso no projeto e o "
+            "registro em report.json. Recurso registrado sem arquivo "
+            "consta com aviso, sem conteúdo. Objeto removido desta "
+            "lista é excluído ao importar; objeto novo com document "
+            "válido é criado."
         ),
         "counts": data["counts"],
         "diagnostics": data["diagnostics"],
@@ -567,7 +643,7 @@ def build_complete_document(
         "pages": pages,
         "bookmarks": data["bookmarks"],
         "bookmarks_meta": data["bookmarks_meta"],
-        "resources": data["resources"],
+        "resources": resources,
     }
 
 
@@ -577,15 +653,157 @@ def _safe_name(name: Any, what: str) -> str:
     return name
 
 
+def _safe_resource_path(report_dir: Path, raw_path: Any) -> tuple[Path, str]:
+    """Caminho de recurso dentro de StaticResources/, sem fuga."""
+    if not isinstance(raw_path, str) or not raw_path:
+        raise ValueError(f"Caminho de recurso inválido: {raw_path!r}")
+    pure = PurePosixPath(raw_path.replace("\\", "/"))
+    if pure.is_absolute() or ".." in pure.parts or not pure.parts:
+        raise ValueError(f"Caminho de recurso inválido: {raw_path!r}")
+    if pure.parts[0] != "StaticResources" or len(pure.parts) < 3:
+        raise ValueError(
+            "Recurso fora de StaticResources/<pacote>/<arquivo>: "
+            f"{raw_path!r}"
+        )
+    return report_dir.joinpath(*pure.parts), pure.as_posix()
+
+
+def _guess_resource_type(name: str, declared: Any) -> str:
+    if isinstance(declared, str) and declared:
+        return declared
+    suffix = PurePosixPath(name).suffix.casefold()
+    if suffix in (".png", ".jpg", ".jpeg", ".gif", ".svg", ".bmp", ".webp"):
+        return "Image"
+    if suffix == ".json":
+        return "CustomTheme"
+    return "Image"
+
+
+def _restore_resources(
+    report_dir: Path,
+    document: dict[str, Any],
+    notes: list[str],
+) -> tuple[int, dict[str, Any]]:
+    """Recria arquivo (base64 embutido) e registro de cada recurso.
+
+    Devolve (quantidade recriada, report.json pronto para gravar).
+    Conteúdo inválido levanta erro ANTES de gravar qualquer coisa.
+    Recurso sem conteúdo embutido (exportação antiga ou arquivo
+    que já faltava) consta como aviso, sem arquivo fingido.
+    """
+    prepared: list[tuple[dict[str, Any], Path, str, bytes | None]] = []
+    for resource in document.get("resources") or []:
+        if not isinstance(resource, dict) or not resource.get("path"):
+            continue
+        target, relative = _safe_resource_path(report_dir, resource["path"])
+        content: bytes | None = None
+        encoded = resource.get("content_base64")
+        if isinstance(encoded, str) and encoded:
+            try:
+                content = base64.b64decode(encoded, validate=True)
+            except (binascii.Error, ValueError) as error:
+                raise ValueError(
+                    f"Conteúdo embutido inválido do recurso "
+                    f"{relative}: {error}"
+                ) from error
+            declared_size = resource.get("size")
+            if isinstance(declared_size, int) and declared_size != len(content):
+                raise ValueError(
+                    f"Tamanho não bate no recurso {relative}: "
+                    f"JSON diz {declared_size}, conteúdo tem {len(content)}."
+                )
+            declared_hash = resource.get("sha256")
+            if isinstance(declared_hash, str) and declared_hash and (
+                hashlib.sha256(content).hexdigest() != declared_hash
+            ):
+                raise ValueError(
+                    f"Conteúdo embutido não confere (sha256) no recurso {relative}."
+                )
+        prepared.append((resource, target, relative, content))
+
+    # report.json: parte do documento exportado (ou do atual) e
+    # garante o registro de cada recurso recriado.
+    report = copy.deepcopy(document.get("report_document")) or {}
+    if not report:
+        current = report_dir / "definition" / "report.json"
+        if current.is_file():
+            try:
+                report = _read_json(current)
+            except (OSError, ValueError):
+                report = {}
+    packages = report.setdefault("resourcePackages", [])
+    if not isinstance(packages, list):
+        packages = []
+        report["resourcePackages"] = packages
+
+    restored = 0
+    for resource, target, relative, content in prepared:
+        if content is None:
+            if not target.is_file():
+                notes.append(
+                    "Recurso sem conteúdo embutido e sem arquivo no "
+                    f"projeto (nada foi fingido): {relative}"
+                )
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        restored += 1
+        notes.append(
+            f"Recurso recriado do JSON (base64): {relative} "
+            f"({len(content)} bytes)."
+        )
+        parts = PurePosixPath(relative).parts
+        package_name = str(resource.get("package") or parts[1])
+        package_path = str(
+            resource.get("package_path") or "/".join(parts[2:])
+        )
+        package = next(
+            (entry for entry in packages
+             if isinstance(entry, dict) and entry.get("name") == package_name),
+            None,
+        )
+        if package is None:
+            package = {
+                "name": package_name,
+                "type": resource.get("package_type") or package_name,
+                "items": [],
+            }
+            packages.append(package)
+        items = package.setdefault("items", [])
+        item_name = (
+            resource.get("registered_name")
+            or PurePosixPath(package_path).stem
+        )
+        item = next(
+            (entry for entry in items
+             if isinstance(entry, dict) and entry.get("path") == package_path),
+            None,
+        )
+        entry_data = {
+            "name": item_name,
+            "path": package_path,
+            "type": _guess_resource_type(
+                str(resource.get("name") or package_path),
+                resource.get("type"),
+            ),
+        }
+        if item is None:
+            items.append(entry_data)
+        else:
+            item.update(entry_data)
+    return restored, report
+
 def apply_complete_document(
     report_dir: Path, document: dict[str, Any]
 ) -> dict[str, Any]:
     """Grava a exportação v2 de volta nos arquivos PBIR.
 
     Cria/atualiza página, objeto e bookmark listados; exclui objeto
-    e bookmark que sumiram da lista completa. Recursos binários não
-    são criados a partir do JSON (só referenciados) — recurso novo
-    listado sem arquivo vira diagnóstico, não arquivo fingido.
+    e bookmark que sumiram da lista completa. Imagem/fundo embutido
+    em base64 é recriado em StaticResources/ com o registro em
+    report.json (o backup ZIP é feito por quem chama, na tela).
+    Recurso sem conteúdo embutido e sem arquivo vira aviso, não
+    arquivo fingido.
     """
     if document.get("format") != COMPLETE_FORMAT or document.get("version") != COMPLETE_VERSION:
         raise ValueError("Este arquivo não é uma exportação completa v2 do StudioBI.")
@@ -594,11 +812,17 @@ def apply_complete_document(
     pages_root = definition / "pages"
     pages_root.mkdir(parents=True, exist_ok=True)
     notes: list[str] = []
-    written = {"pages": 0, "objects": 0, "bookmarks": 0, "deleted": 0}
+    written = {"pages": 0, "objects": 0, "bookmarks": 0, "deleted": 0, "resources": 0}
 
     incoming_pages = document.get("pages")
     if not isinstance(incoming_pages, list) or not incoming_pages:
         raise ValueError("A exportação completa precisa conter as páginas.")
+
+    # Recursos: valida o base64 de todos antes de gravar
+    # página/objeto, recria os arquivos e prepara o report.json.
+    written["resources"], _report_document = _restore_resources(
+        report_dir, document, notes
+    )
 
     page_order: list[str] = []
     for page in incoming_pages:
@@ -716,23 +940,23 @@ def apply_complete_document(
             meta["items"] = [{"name": bm} for bm in sorted(keep_bm)]
         _write_json(bookmarks_dir / "bookmarks.json", meta)
 
-    # Tema: grava o documento do tema no recurso registrado dele.
+    # Tema: grava o documento do tema no recurso registrado dele
+    # (o arquivo já foi recriado do base64; isto aplica edição do
+    # documento do tema feita no JSON).
     theme = document.get("theme")
     if isinstance(theme, dict) and isinstance(theme.get("document"), dict):
-        theme_path = report_dir / str(theme.get("path") or "")
-        if theme.get("path") and theme_path.parent.is_dir():
+        if theme.get("path"):
+            theme_path, theme_relative = _safe_resource_path(
+                report_dir, theme["path"]
+            )
             _write_json(theme_path, theme["document"])
-            notes.append(f"Tema gravado em {theme['path']}.")
+            notes.append(f"Tema gravado em {theme_relative}.")
         else:
-            notes.append("Tema sem arquivo no projeto: não gravado (recurso é referência).")
+            notes.append("Tema sem caminho no JSON: não gravado.")
 
-    for resource in document.get("resources") or []:
-        if isinstance(resource, dict) and resource.get("path"):
-            if not (report_dir / resource["path"]).is_file():
-                notes.append(
-                    f"Recurso referenciado sem arquivo (binário não vai no JSON): "
-                    f"{resource['path']}"
-                )
+    # report.json com o registro dos recursos recriados.
+    if _report_document:
+        _write_json(definition / "report.json", _report_document)
     return {"written": written, "notes": notes}
 
 
@@ -1199,7 +1423,6 @@ def coverage(data: dict[str, Any]) -> dict[str, Any]:
         "bookmarks": data["counts"]["bookmarks"],
         "resources": data["counts"]["resources"],
         "read_only": [
-            "binário de imagem/fundo (referenciado, não embutido no JSON)",
             "consulta/dado do visual (campo e medida são do modelo, não do layout)",
             "objeto sem visual.json ou ilegível (consta com diagnóstico)",
         ],

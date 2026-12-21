@@ -1340,8 +1340,14 @@ if _inventory is not None:
     _metric_cols[4].metric("Recursos", _counts["resources"])
     st.caption(
         "Constam todos os objetos: páginas, visuais de qualquer tipo, "
-        "grupos e filhos, bookmarks, tema e recursos. "
-        f"Tipos nesta página/projeto: {', '.join(_coverage['types'])}. "
+        "grupos e filhos, bookmarks, tema e recursos (imagem/fundo "
+        "embutido em base64 na exportação). "
+        "Tipos que existem NESTE projeto (é só a lista do que você "
+        f"tem hoje, não é limite): {', '.join(_coverage['types'])}. "
+        "A exportação leva QUALQUER tipo de gráfico/visual que "
+        "existir — donut, linha, área, mapa, tabela, matriz, funil, "
+        "cascata, medidor, KPI, personalizado etc. — porque vai o "
+        "documento completo de cada objeto. "
         "Só leitura: " + "; ".join(_coverage["read_only"]) + "."
     )
     for _diag in _inventory["diagnostics"]:
@@ -1593,21 +1599,30 @@ if _inventory is not None:
             if _theme else "Tema: nenhum tema customizado registrado."
         )
         for _resource in _inventory["resources"]:
+            _size = (
+                f"{_resource['size']} bytes"
+                if _resource.get("size") is not None
+                else "⚠️ sem arquivo no projeto"
+            )
             st.write(
-                f"- `{_resource['path']}` · {_resource['size']} bytes · "
+                f"- `{_resource['path']}` · {_size} · "
                 + (f"registrado ({_resource.get('type') or 'recurso'})"
                    if _resource["registered"] else "⚠️ sem registro em report.json")
             )
         st.caption(
-            "Imagem/fundo binário fica no projeto; a exportação completa "
-            "referencia o recurso, não embute o binário no JSON."
+            "Imagem/fundo vai EMBUTIDO na exportação completa, dentro "
+            "do JSON em base64 (nome, tipo e tamanho junto). Importar "
+            "recria o arquivo aqui no projeto e o registro dele. "
+            "Recurso registrado sem arquivo consta com aviso."
         )
 
 st.subheader("Levar e trazer o layout em JSON")
 st.caption(
     "Exportação completa: constam TODOS os objetos — páginas, visuais de "
-    "qualquer tipo, grupos e filhos, bookmarks, tema e recursos (binário só "
-    "referenciado)."
+    "QUALQUER tipo de gráfico (donut, linha, área, mapa, tabela, matriz, "
+    "funil, cascata, medidor, KPI, personalizado etc.), grupos e filhos, "
+    "bookmarks, tema e recursos, com imagem/fundo EMBUTIDO no JSON em "
+    "base64. Importar recria os arquivos de imagem/fundo no projeto."
 )
 try:
     _complete_document = build_complete_document(report_dir, drafts_by_page)
@@ -1627,7 +1642,7 @@ with _complete_cols[0]:
         key="download_complete_json",
         disabled=_complete_json is None,
         on_click="ignore",
-        help="Todos os objetos do BI, com formatação, ação, grupo, bookmark, tema e recursos.",
+        help="Todos os objetos do BI, qualquer tipo de gráfico, com formatação, ação, grupo, bookmark, tema e imagem/fundo embutido em base64.",
     )
 with _complete_cols[1]:
     _complete_upload = st.file_uploader(
@@ -1635,7 +1650,7 @@ with _complete_cols[1]:
         type=["json"],
         key="complete_json_upload",
         max_upload_size=50,
-        help="Importar grava nos arquivos PBIR (com backup). Objeto removido da lista é excluído.",
+        help="Importar grava nos arquivos PBIR (com backup), recriando imagem/fundo embutido. Objeto removido da lista é excluído.",
     )
 with _complete_cols[2]:
     if st.button(
