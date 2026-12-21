@@ -1599,11 +1599,15 @@ if _inventory is not None:
             if _theme else "Tema: nenhum tema customizado registrado."
         )
         for _resource in _inventory["resources"]:
-            _size = (
-                f"{_resource['size']} bytes"
-                if _resource.get("size") is not None
-                else "⚠️ sem arquivo no projeto"
-            )
+            if _resource.get("is_base_theme"):
+                _size = (
+                    "tema base do Power BI — o arquivo fica no "
+                    "Desktop, não na pasta do projeto; está tudo certo"
+                )
+            elif _resource.get("size") is not None:
+                _size = f"{_resource['size']} bytes"
+            else:
+                _size = "⚠️ sem arquivo no projeto"
             st.write(
                 f"- `{_resource['path']}` · {_size} · "
                 + (f"registrado ({_resource.get('type') or 'recurso'})"
@@ -1613,7 +1617,9 @@ if _inventory is not None:
             "Imagem/fundo vai EMBUTIDO na exportação completa, dentro "
             "do JSON em base64 (nome, tipo e tamanho junto). Importar "
             "recria o arquivo aqui no projeto e o registro dele. "
-            "Recurso registrado sem arquivo consta com aviso."
+            "O tema base do Power BI (BaseThemes/...) não vai embutido: "
+            "o arquivo dele fica no Desktop e está tudo certo. "
+            "Outro recurso registrado sem arquivo consta com aviso."
         )
 
 st.subheader("Levar e trazer o layout em JSON")

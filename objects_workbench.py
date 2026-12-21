@@ -17,7 +17,9 @@ sha256), para a exportação sair completa sozinha. Importar a v2
 reconstrói os arquivos PBIR e recria o arquivo de cada recurso
 em StaticResources/, com o registro em report.json. Recurso
 registrado sem arquivo no projeto consta com aviso, sem conteúdo
-fingido. Importar a v1 antiga continua funcionando pelo caminho
+fingido — exceto o tema base do Power BI (BaseThemes/...), cujo
+arquivo fica no Desktop e não falta no projeto. Importar a v1
+antiga continua funcionando pelo caminho
 de posições (layout_io).
 """
 
@@ -430,6 +432,26 @@ def _load_bookmarks(
     return bookmarks, meta
 
 
+BASE_THEME_NOTE = (
+    "Tema base do Power BI: o arquivo fica no Power BI Desktop, "
+    "não na pasta do projeto. Está tudo certo, não falta nada."
+)
+
+
+def _is_base_theme_path(path: Any) -> bool:
+    """Tema base padrão (BaseThemes/CY24SU10.json e afins).
+
+    Fica registrado no report.json, mas quem fornece o arquivo é o
+    próprio Power BI Desktop por dentro. Não é erro, não falta no
+    projeto e não deve ser embutido nem recriado na importação.
+    """
+    parts = [
+        part.casefold()
+        for part in PurePosixPath(str(path or "").replace("\\", "/")).parts
+    ]
+    return "basethemes" in parts
+
+
 def _load_resources(
     report_dir: Path,
     report: dict[str, Any],
@@ -480,13 +502,16 @@ def _load_resources(
             "registered_name": (entry or {}).get("name"),
             "type": (entry or {}).get("type"),
             "file_present": True,
-            "embedded_in_export": True,
+            "is_base_theme": _is_base_theme_path(package_path),
+            "embedded_in_export": not _is_base_theme_path(package_path),
             "binary_note": (
-                "Imagem/fundo vai embutido na exportação completa, "
+                BASE_THEME_NOTE
+                if _is_base_theme_path(package_path)
+                else "Imagem/fundo vai embutido na exportação completa, "
                 "em base64; importar recria este arquivo no projeto."
             ),
         }
-        if entry is None:
+        if entry is None and not _is_base_theme_path(package_path):
             item["diagnostic"] = "Recurso sem entrada em report.json."
         resources.append(item)
         if path.suffix.casefold() == ".json" and (
@@ -503,14 +528,18 @@ def _load_resources(
                     "document": document,
                 }
     # Registrado mas sem arquivo: consta na lista com aviso, sem
-    # conteúdo fingido (nada para embutir).
+    # conteúdo fingido (nada para embutir). Exceção: o tema base
+    # (BaseThemes/...) não falta no projeto — o arquivo fica no
+    # Power BI Desktop — então consta explicado, sem aviso de erro.
     for (package_name, package_path), entry in sorted(registered.items()):
         if (package_name, package_path) in seen:
             continue
         relative = f"{package_name}/{package_path}"
-        diagnostics.append(
-            f"Recurso registrado sem arquivo no projeto: {package_path}"
-        )
+        is_base_theme = _is_base_theme_path(package_path)
+        if not is_base_theme:
+            diagnostics.append(
+                f"Recurso registrado sem arquivo no projeto: {package_path}"
+            )
         resources.append({
             "path": f"StaticResources/{relative}",
             "name": PurePosixPath(package_path).name,
@@ -523,12 +552,19 @@ def _load_resources(
             "registered_name": entry.get("name"),
             "type": entry.get("type"),
             "file_present": False,
+            "is_base_theme": is_base_theme,
             "embedded_in_export": False,
             "binary_note": (
-                "Recurso registrado sem arquivo no projeto: consta o "
+                BASE_THEME_NOTE
+                if is_base_theme
+                else "Recurso registrado sem arquivo no projeto: consta o "
                 "aviso e não há conteúdo para embutir na exportação."
             ),
-            "diagnostic": "Recurso registrado sem arquivo no projeto.",
+            "diagnostic": (
+                BASE_THEME_NOTE
+                if is_base_theme
+                else "Recurso registrado sem arquivo no projeto."
+            ),
         })
     return resources, theme
 
@@ -590,7 +626,11 @@ def build_complete_document(
     for resource in data["resources"]:
         exported_resource = dict(resource)
         file_path = report_root / resource["path"]
-        if resource.get("file_present") and file_path.is_file():
+        if (
+            resource.get("file_present")
+            and not resource.get("is_base_theme")
+            and file_path.is_file()
+        ):
             content = file_path.read_bytes()
             exported_resource.update({
                 "size": len(content),
@@ -629,7 +669,10 @@ def build_complete_document(
             "resources[].content_base64 (com nome, tipo e tamanho); "
             "importar recria o arquivo do recurso no projeto e o "
             "registro em report.json. Recurso registrado sem arquivo "
-            "consta com aviso, sem conteúdo. Objeto removido desta "
+            "consta com aviso, sem conteúdo — exceto o tema base do "
+            "Power BI (BaseThemes/...): o arquivo dele fica no "
+            "Desktop, não na pasta do projeto, está tudo certo e ele "
+            "não vai embutido. Objeto removido desta "
             "lista é excluído ao importar; objeto novo com document "
             "válido é criado."
         ),
@@ -689,7 +732,9 @@ def _restore_resources(
     Devolve (quantidade recriada, report.json pronto para gravar).
     Conteúdo inválido levanta erro ANTES de gravar qualquer coisa.
     Recurso sem conteúdo embutido (exportação antiga ou arquivo
-    que já faltava) consta como aviso, sem arquivo fingido.
+    que já faltava) consta como aviso, sem arquivo fingido. O tema
+    base (BaseThemes/...) nunca é recriado: o arquivo fica no
+    Power BI Desktop e está tudo certo.
     """
     prepared: list[tuple[dict[str, Any], Path, str, bytes | None]] = []
     for resource in document.get("resources") or []:
@@ -738,6 +783,11 @@ def _restore_resources(
 
     restored = 0
     for resource, target, relative, content in prepared:
+        if resource.get("is_base_theme") or _is_base_theme_path(
+            resource.get("package_path") or relative
+        ):
+            notes.append(f"{BASE_THEME_NOTE} ({relative})")
+            continue
         if content is None:
             if not target.is_file():
                 notes.append(
@@ -803,7 +853,8 @@ def apply_complete_document(
     em base64 é recriado em StaticResources/ com o registro em
     report.json (o backup ZIP é feito por quem chama, na tela).
     Recurso sem conteúdo embutido e sem arquivo vira aviso, não
-    arquivo fingido.
+    arquivo fingido. O tema base (BaseThemes/...) não é recriado:
+    o arquivo fica no Desktop e está tudo certo.
     """
     if document.get("format") != COMPLETE_FORMAT or document.get("version") != COMPLETE_VERSION:
         raise ValueError("Este arquivo não é uma exportação completa v2 do StudioBI.")
