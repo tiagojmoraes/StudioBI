@@ -747,12 +747,30 @@ st.markdown(
         padding: .7rem .95rem; margin: .3rem 0 .8rem; color: #F4F7FF;
       }
       .studio-selected small { color: #9AA6CF; }
+      div[data-testid="stTabs"] [data-baseweb="tab-list"] {
+        gap: .6rem; border-bottom: 1px solid rgba(0,245,255,.35);
+        margin-bottom: 1.1rem;
+      }
+      div[data-testid="stTabs"] button[data-baseweb="tab"],
+      div[data-testid="stTabs"] button[data-baseweb="tab"] > div,
+      div[data-testid="stTabs"] button[data-baseweb="tab"] p {
+        font-size: 1.12rem; font-weight: 750; color: #B9C2E4;
+        padding: .7rem 1.15rem; border-radius: .8rem .8rem 0 0;
+        background: rgba(21,26,45,.55);
+      }
+      div[data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"] {
+        color: #FFFFFF;
+        background: linear-gradient(90deg, rgba(0,194,255,.35), rgba(255,43,214,.35));
+        box-shadow: inset 0 -3px 0 #00F5FF;
+      }
+      div[data-testid="stTabPanel"] { padding-top: .4rem; }
+      h2, h3 { margin-top: 1.2rem; }
     </style>
     <div class="studio-hero">
       <div class="kicker">Power BI · PBIP / PBIR</div>
       <h1>Layout BI Studio</h1>
-      <p>Arraste os quadros, ajuste cor e contorno, e salve somente quando estiver pronto.
-      Nada é gravado no projeto antes de você clicar em salvar.</p>
+      <p>Arraste, deixe bonito e salve quando estiver pronto.
+      Nada grava no projeto antes de você clicar em salvar.</p>
     </div>
     """,
     unsafe_allow_html=True,
@@ -772,13 +790,6 @@ with st.sidebar:
     )
     backup_enabled = st.checkbox("Criar backup ZIP antes de gravar", value=True)
     st.caption("As alterações no canvas ficam em rascunho até você salvar.")
-    st.divider()
-    st.markdown("**Como funciona**")
-    st.caption(
-        "1. Abra o projeto .pbip  ·  2. Arraste os quadros  ·  "
-        "3. Salve as posições ou aplique tema e fundo  ·  "
-        "4. Reabra no Power BI Desktop para conferir."
-    )
 
 try:
     report_dir = resolve_pbip_report(st.session_state["pbip_path"])
@@ -789,13 +800,23 @@ except (OSError, ValueError, json.JSONDecodeError) as error:
 
 page_by_id = {page["id"]: page for page in pages}
 page_ids = list(page_by_id)
-page_id = st.selectbox(
-    "Página do relatório",
-    options=page_ids,
-    format_func=lambda value: (
-        f"{page_by_id[value]['name']} · {page_by_id[value]['visual_count']} visuais"
-    ),
-)
+with st.sidebar:
+    st.divider()
+    page_id = st.selectbox(
+        "Página do relatório",
+        options=page_ids,
+        format_func=lambda value: (
+            f"{page_by_id[value]['name']} · {page_by_id[value]['visual_count']} visuais"
+        ),
+    )
+    st.divider()
+    st.markdown("**Como funciona**")
+    st.caption(
+        "1. Abra o projeto .pbip e escolha a página  ·  "
+        "2. Aba Layout: arraste e salve  ·  "
+        "3. Aba Conceitos: deixe bonito  ·  "
+        "4. Reabra no Power BI Desktop para conferir."
+    )
 page = page_by_id[page_id]
 visuals = page["visuals"]
 page_width = page.get("width", CANVAS_WIDTH)
@@ -843,443 +864,466 @@ if changed_pages:
         f"{changed_names}. Os rascunhos locais correspondentes foram descartados."
     )
 
-toolbar = st.columns([1.1, 1.1, 1, 1])
-with toolbar[0]:
-    layout_choice = st.selectbox(
-        "Arrumação da página",
-        options=_LAYOUT_OPTIONS,
-        format_func=lambda value: LAYOUTS[value],
-        key="layout_choice",
-    )
-with toolbar[1]:
-    pattern_choice = st.selectbox(
-        "Fundo da página",
-        options=_PATTERN_OPTIONS,
-        index=_PATTERN_OPTIONS.index("neon_grid"),
-        format_func=lambda value: PATTERNS[value],
-        key="pattern_choice",
-    )
-with toolbar[2]:
-    palette_choice = st.selectbox(
-        "Paleta de cores",
-        options=_PALETTE_OPTIONS,
-        format_func=lambda value: PALETTES[value]["label"],
-        key="palette_choice",
-        on_change=_sync_palette_accent,
-    )
-with toolbar[3]:
-    st.metric("Tamanho da página", f"{page_width} × {page_height}")
 
-_swatches = "".join(
-    f'<span style="background:{color}"></span>'
-    for color in PALETTES[palette_choice]["colors"]
-)
-st.markdown(
-    f'<div class="studio-swatches">{_swatches}'
-    f'<small>{PALETTES[palette_choice]["label"]} · '
-    f'{len(visuals)} quadro(s) nesta página · {len(pages)} página(s) no projeto</small></div>',
-    unsafe_allow_html=True,
+tab_layout, tab_conceitos, tab_objetos, tab_json = st.tabs(
+    ["1 · Layout", "2 · Conceitos", "3 · Objetos", "4 · Levar e trazer"]
 )
 
-st.subheader("Conceitos prontos · 60 30 10")
-st.caption(
-    "Clique num conceito e veja a prévia no seu layout. Já vem 90% pronto: "
-    "cor, fundo, cartão, barras, título e letra combinando. "
-    "Você não precisa escolher cor nenhuma; alterar depois é opcional."
-)
-_concept_keys = list(CONCEPTS)
-for _row_start in range(0, len(_concept_keys), 5):
-    _columns = st.columns(5)
-    for _column, _key in zip(_columns, _concept_keys[_row_start:_row_start + 5]):
-        with _column:
-            st.markdown(
-                _concept_card_html(
-                    _key,
-                    st.session_state.get("concept_selected") == _key,
-                ),
-                unsafe_allow_html=True,
-            )
-            st.button(
-                "✓ Prévia aberta"
-                if st.session_state.get("concept_selected") == _key
-                else "Ver prévia",
-                key=f"concept_preview_{_key}",
-                type=(
-                    "primary"
-                    if st.session_state.get("concept_selected") == _key
-                    else "secondary"
-                ),
-                use_container_width=True,
-                on_click=_select_concept,
-                args=(_key,),
-            )
+with tab_layout:
+    st.subheader("Layout da página")
+    st.caption("Arraste os quadros, redimensione pela alça e salve quando estiver pronto.")
+    toolbar = st.columns([1.1, 1.1, 1, 1])
+    with toolbar[0]:
+        layout_choice = st.selectbox(
+            "Arrumação da página",
+            options=_LAYOUT_OPTIONS,
+            format_func=lambda value: LAYOUTS[value],
+            key="layout_choice",
+        )
+    with toolbar[1]:
+        pattern_choice = st.selectbox(
+            "Fundo da página",
+            options=_PATTERN_OPTIONS,
+            index=_PATTERN_OPTIONS.index("neon_grid"),
+            format_func=lambda value: PATTERNS[value],
+            key="pattern_choice",
+        )
+    with toolbar[2]:
+        palette_choice = st.selectbox(
+            "Paleta de cores",
+            options=_PALETTE_OPTIONS,
+            format_func=lambda value: PALETTES[value]["label"],
+            key="palette_choice",
+            on_change=_sync_palette_accent,
+        )
+    with toolbar[3]:
+        st.metric("Tamanho da página", f"{page_width} × {page_height}")
 
-_concept_applied = st.session_state.pop("concept_applied", None)
-if _concept_applied:
-    st.success(_concept_applied)
-_selected_concept = st.session_state.get("concept_selected")
-if _selected_concept in CONCEPTS:
+    _swatches = "".join(
+        f'<span style="background:{color}"></span>'
+        for color in PALETTES[palette_choice]["colors"]
+    )
     st.markdown(
-        _concept_preview_html(
-            _selected_concept,
-            page,
-            visuals,
-            draft_positions,
-            page_width,
-            page_height,
-        ),
+        f'<div class="studio-swatches">{_swatches}'
+        f'<small>{PALETTES[palette_choice]["label"]} · '
+        f'{len(visuals)} quadro(s) nesta página · {len(pages)} página(s) no projeto</small></div>',
         unsafe_allow_html=True,
     )
-    _apply_columns = st.columns([1, 2])
-    with _apply_columns[0]:
+
+    with st.expander("Ajustes de organização e aparência"):
+        settings = st.columns(4)
+        with settings[0]:
+            st.number_input(
+                "Margem (px)",
+                min_value=0,
+                max_value=max(min(page_width, page_height) // 2 - 1, 0),
+                value=min(24, max(min(page_width, page_height) // 2 - 1, 0)),
+                key="margin_choice",
+            )
+        with settings[1]:
+            st.number_input(
+                "Espaçamento (px)",
+                min_value=0,
+                max_value=max(min(page_width, page_height) // 2, 0),
+                value=min(14, max(min(page_width, page_height) // 2, 0)),
+                key="gap_choice",
+            )
+        with settings[2]:
+            accent_color = st.color_picker(
+                "Cor de destaque",
+                value=PALETTES[palette_choice]["accent"],
+                key="accent_choice",
+            )
+        with settings[3]:
+            report_title = st.text_input(
+                "Título do relatório",
+                value=page["name"],
+                max_chars=80,
+                key=f"title_{hashlib.sha256(str(report_dir).encode()).hexdigest()[:10]}",
+            )
+
+    first_visual_id = visuals[0]["id"] if visuals else None
+    actions = st.columns([1, 1, 2])
+    with actions[0]:
         st.button(
-            f"Aplicar conceito {CONCEPTS[_selected_concept]['label']}",
-            key="apply_concept",
+            "Organizar automaticamente",
             type="primary",
-            use_container_width=True,
-            on_click=_apply_concept,
+            disabled=not visuals,
+            on_click=_auto_arrange,
             args=(
                 report_dir,
-                _selected_concept,
-                backup_enabled,
-                page["name"],
+                page_id,
+                canvas_key,
+                selected_widget_key,
+                first_visual_id,
+                baseline,
             ),
-            help=(
-                "Grava tema, fundo e fundo/contorno/título de cada quadro "
-                "no projeto, com backup ZIP. Não altera posições."
-            ),
+            help="Organiza os visuais da página com o preset selecionado; ainda não grava no PBIR.",
         )
-    with _apply_columns[1]:
+    with actions[1]:
+        st.button(
+            "Descartar rascunho",
+            disabled=not visuals,
+            on_click=_reset_page,
+            args=(canvas_key, selected_widget_key, first_visual_id, baseline),
+            help="Restaura as posições que estão atualmente no arquivo PBIR.",
+        )
+    with actions[2]:
         st.caption(
-            "Aplicar grava no projeto e aparece ao reabrir no Power BI Desktop. "
-            "A prévia usa valores de exemplo e aproxima a fonte com a do seu "
-            "computador; no tema gravado vai fonte que o Power BI tem "
-            f"({CONCEPTS[_selected_concept].get('title_font', 'Segoe UI Semibold')} "
-            "no título, Segoe UI no resto)."
+            "Arraste os visuais para mover; use a alça no canto inferior direito para redimensionar."
         )
 
-with st.expander("Ajustes de organização e aparência"):
-    settings = st.columns(4)
-    with settings[0]:
-        st.number_input(
-            "Margem (px)",
-            min_value=0,
-            max_value=max(min(page_width, page_height) // 2 - 1, 0),
-            value=min(24, max(min(page_width, page_height) // 2 - 1, 0)),
-            key="margin_choice",
-        )
-    with settings[1]:
-        st.number_input(
-            "Espaçamento (px)",
-            min_value=0,
-            max_value=max(min(page_width, page_height) // 2, 0),
-            value=min(14, max(min(page_width, page_height) // 2, 0)),
-            key="gap_choice",
-        )
-    with settings[2]:
-        accent_color = st.color_picker(
-            "Cor de destaque",
-            value=PALETTES[palette_choice]["accent"],
-            key="accent_choice",
-        )
-    with settings[3]:
-        report_title = st.text_input(
-            "Título do relatório",
-            value=page["name"],
-            max_chars=80,
-            key=f"title_{hashlib.sha256(str(report_dir).encode()).hexdigest()[:10]}",
-        )
+    action_error = st.session_state.pop("studio_action_error", None)
+    if action_error:
+        st.error(action_error)
 
-first_visual_id = visuals[0]["id"] if visuals else None
-actions = st.columns([1, 1, 2])
-with actions[0]:
-    st.button(
-        "Organizar automaticamente",
-        type="primary",
-        disabled=not visuals,
-        on_click=_auto_arrange,
-        args=(
-            report_dir,
-            page_id,
+    palette = dict(PALETTES[palette_choice])
+    palette["accent"] = accent_color
+    canvas_objects = [
+        {
+            "id": visual["id"],
+            "label": visual["label"],
+            "type": visual["type"],
+            "kind": visual["category"],
+            "position": visual["position"],
+        }
+        for visual in visuals
+    ]
+    layout_canvas(
+        page_title=page["name"],
+        page_width=page_width,
+        page_height=page_height,
+        objects=canvas_objects,
+        palette=palette,
+        pattern=pattern_choice,
+        key=canvas_key,
+        on_editor_state_change=lambda: _sync_inspector(
             canvas_key,
             selected_widget_key,
-            first_visual_id,
-            baseline,
         ),
-        help="Organiza os visuais da página com o preset selecionado; ainda não grava no PBIR.",
-    )
-with actions[1]:
-    st.button(
-        "Descartar rascunho",
-        disabled=not visuals,
-        on_click=_reset_page,
-        args=(canvas_key, selected_widget_key, first_visual_id, baseline),
-        help="Restaura as posições que estão atualmente no arquivo PBIR.",
-    )
-with actions[2]:
-    st.caption(
-        "Arraste os visuais para mover; use a alça no canto inferior direito para redimensionar."
     )
 
-action_error = st.session_state.pop("studio_action_error", None)
-if action_error:
-    st.error(action_error)
-
-palette = dict(PALETTES[palette_choice])
-palette["accent"] = accent_color
-canvas_objects = [
-    {
-        "id": visual["id"],
-        "label": visual["label"],
-        "type": visual["type"],
-        "kind": visual["category"],
-        "position": visual["position"],
-    }
-    for visual in visuals
-]
-layout_canvas(
-    page_title=page["name"],
-    page_width=page_width,
-    page_height=page_height,
-    objects=canvas_objects,
-    palette=palette,
-    pattern=pattern_choice,
-    key=canvas_key,
-    on_editor_state_change=lambda: _sync_inspector(
-        canvas_key,
-        selected_widget_key,
-    ),
-)
-
-state = st.session_state.get(canvas_key, {})
-editor_state = state.get("editor_state", {}) if isinstance(state, dict) else {}
-selected_id = editor_state.get("selected_id") if isinstance(editor_state, dict) else None
-selected_ids = editor_state.get("selected_ids") if isinstance(editor_state, dict) else None
-if not isinstance(selected_ids, list):
-    selected_ids = [selected_id] if selected_id in draft_positions else []
-selected_ids = [visual_id for visual_id in selected_ids if visual_id in draft_positions]
-draft_positions = (
-    editor_state.get("positions", {})
-    if isinstance(editor_state, dict)
-    else {}
-)
-drafts_by_page[page_id] = draft_positions
-visual_by_id = {visual["id"]: visual for visual in visuals}
-
-with st.expander("Selecionar vários, alinhar e distribuir", expanded=True):
-    st.multiselect(
-        "Objetos selecionados",
-        options=[visual["id"] for visual in visuals],
-        default=selected_ids,
-        format_func=lambda value: (
-            f"{visual_by_id[value]['label']} · {_visual_type_label(visual_by_id[value]['type'])}"
-        ),
-        key=f"{canvas_key}_multi",
-        on_change=_set_multi_selection,
-        args=(canvas_key, selected_widget_key),
-        help="Use Ctrl/Cmd + clique no canvas ou selecione vários objetos aqui.",
+    state = st.session_state.get(canvas_key, {})
+    editor_state = state.get("editor_state", {}) if isinstance(state, dict) else {}
+    selected_id = editor_state.get("selected_id") if isinstance(editor_state, dict) else None
+    selected_ids = editor_state.get("selected_ids") if isinstance(editor_state, dict) else None
+    if not isinstance(selected_ids, list):
+        selected_ids = [selected_id] if selected_id in draft_positions else []
+    selected_ids = [visual_id for visual_id in selected_ids if visual_id in draft_positions]
+    draft_positions = (
+        editor_state.get("positions", {})
+        if isinstance(editor_state, dict)
+        else {}
     )
-    alignment = st.columns(6)
-    alignment_actions = (
-        ("Esquerda", "left"),
-        ("Centro X", "center_h"),
-        ("Direita", "right"),
-        ("Topo", "top"),
-        ("Centro Y", "center_v"),
-        ("Base", "bottom"),
-    )
-    for column, (label, operation) in zip(alignment, alignment_actions):
-        with column:
+    drafts_by_page[page_id] = draft_positions
+    visual_by_id = {visual["id"]: visual for visual in visuals}
+
+    with st.expander("Selecionar vários, alinhar e distribuir", expanded=True):
+        st.multiselect(
+            "Objetos selecionados",
+            options=[visual["id"] for visual in visuals],
+            default=selected_ids,
+            format_func=lambda value: (
+                f"{visual_by_id[value]['label']} · {_visual_type_label(visual_by_id[value]['type'])}"
+            ),
+            key=f"{canvas_key}_multi",
+            on_change=_set_multi_selection,
+            args=(canvas_key, selected_widget_key),
+            help="Use Ctrl/Cmd + clique no canvas ou selecione vários objetos aqui.",
+        )
+        alignment = st.columns(6)
+        alignment_actions = (
+            ("Esquerda", "left"),
+            ("Centro X", "center_h"),
+            ("Direita", "right"),
+            ("Topo", "top"),
+            ("Centro Y", "center_v"),
+            ("Base", "bottom"),
+        )
+        for column, (label, operation) in zip(alignment, alignment_actions):
+            with column:
+                st.button(
+                    label,
+                    key=f"{canvas_key}_align_{operation}",
+                    disabled=len(selected_ids) < 2,
+                    on_click=_apply_alignment,
+                    args=(canvas_key, selected_widget_key, operation, page_width, page_height),
+                )
+        sizing = st.columns(5)
+        with sizing[0]:
             st.button(
-                label,
-                key=f"{canvas_key}_align_{operation}",
+                "Distribuir X",
+                key=f"{canvas_key}_dist_h",
+                disabled=len(selected_ids) < 3,
+                on_click=_apply_distribution,
+                args=(canvas_key, selected_widget_key, "horizontal"),
+            )
+        with sizing[1]:
+            st.button(
+                "Distribuir Y",
+                key=f"{canvas_key}_dist_v",
+                disabled=len(selected_ids) < 3,
+                on_click=_apply_distribution,
+                args=(canvas_key, selected_widget_key, "vertical"),
+            )
+        with sizing[2]:
+            st.button(
+                "Igualar largura",
+                key=f"{canvas_key}_size_w",
                 disabled=len(selected_ids) < 2,
-                on_click=_apply_alignment,
-                args=(canvas_key, selected_widget_key, operation, page_width, page_height),
+                on_click=_match_sizes,
+                args=(canvas_key, selected_widget_key, "width"),
             )
-    sizing = st.columns(5)
-    with sizing[0]:
-        st.button(
-            "Distribuir X",
-            key=f"{canvas_key}_dist_h",
-            disabled=len(selected_ids) < 3,
-            on_click=_apply_distribution,
-            args=(canvas_key, selected_widget_key, "horizontal"),
-        )
-    with sizing[1]:
-        st.button(
-            "Distribuir Y",
-            key=f"{canvas_key}_dist_v",
-            disabled=len(selected_ids) < 3,
-            on_click=_apply_distribution,
-            args=(canvas_key, selected_widget_key, "vertical"),
-        )
-    with sizing[2]:
-        st.button(
-            "Igualar largura",
-            key=f"{canvas_key}_size_w",
-            disabled=len(selected_ids) < 2,
-            on_click=_match_sizes,
-            args=(canvas_key, selected_widget_key, "width"),
-        )
-    with sizing[3]:
-        st.button(
-            "Igualar altura",
-            key=f"{canvas_key}_size_h",
-            disabled=len(selected_ids) < 2,
-            on_click=_match_sizes,
-            args=(canvas_key, selected_widget_key, "height"),
-        )
-    with sizing[4]:
-        st.button(
-            "Igualar ambos",
-            key=f"{canvas_key}_size_both",
-            disabled=len(selected_ids) < 2,
-            on_click=_match_sizes,
-            args=(canvas_key, selected_widget_key, "both"),
-        )
-
-if selected_id in visual_by_id:
-    st.subheader("Quadro selecionado")
-    _selected = visual_by_id[selected_id]
-    _pos = draft_positions[selected_id]
-    st.markdown(
-        f'<div class="studio-selected"><strong>{_selected["label"]}</strong> · '
-        f'{_visual_type_label(_selected["type"])}<br>'
-        f'<small>Posição X {int(_pos["x"])} · Y {int(_pos["y"])} · '
-        f'{int(_pos["width"])} × {int(_pos["height"])} px · '
-        f'{len(selected_ids)} selecionado(s)</small></div>',
-        unsafe_allow_html=True,
-    )
-    st.selectbox(
-        "Visual",
-        options=[visual["id"] for visual in visuals],
-        format_func=lambda value: (
-            f"{visual_by_id[value]['label']} · {_visual_type_label(visual_by_id[value]['type'])}"
-        ),
-        key=selected_widget_key,
-        on_change=_select_visual,
-        args=(canvas_key, selected_widget_key),
-    )
-    selected_position = draft_positions[selected_id]
-    coordinates = st.columns(4)
-    coordinate_labels = {
-        "x": "X",
-        "y": "Y",
-        "width": "Largura",
-        "height": "Altura",
-    }
-    for index, field in enumerate(_POSITION_FIELDS):
-        minimum = 1 if field in ("width", "height") else 0
-        if field == "x":
-            maximum = page_width - selected_position["width"]
-        elif field == "y":
-            maximum = page_height - selected_position["height"]
-        elif field == "width":
-            maximum = page_width - selected_position["x"]
-        else:
-            maximum = page_height - selected_position["y"]
-        widget_key = _position_widget_key(canvas_key, selected_id, field)
-        with coordinates[index]:
-            st.number_input(
-                coordinate_labels[field] + " (px)",
-                min_value=float(minimum),
-                max_value=float(maximum),
-                step=1.0,
-                format="%.0f",
-                key=widget_key,
-                on_change=_change_position,
-                args=(canvas_key, selected_id, field, widget_key),
+        with sizing[3]:
+            st.button(
+                "Igualar altura",
+                key=f"{canvas_key}_size_h",
+                disabled=len(selected_ids) < 2,
+                on_click=_match_sizes,
+                args=(canvas_key, selected_widget_key, "height"),
+            )
+        with sizing[4]:
+            st.button(
+                "Igualar ambos",
+                key=f"{canvas_key}_size_both",
+                disabled=len(selected_ids) < 2,
+                on_click=_match_sizes,
+                args=(canvas_key, selected_widget_key, "both"),
             )
 
-changed_positions = {
-    visual_id: position
-    for visual_id, position in draft_positions.items()
-    if visual_id in baseline and position != baseline[visual_id]
-}
-changed_positions_by_page = {
-    current_page_id: {
+    if selected_id in visual_by_id:
+        st.subheader("Quadro selecionado")
+        _selected = visual_by_id[selected_id]
+        _pos = draft_positions[selected_id]
+        st.markdown(
+            f'<div class="studio-selected"><strong>{_selected["label"]}</strong> · '
+            f'{_visual_type_label(_selected["type"])}<br>'
+            f'<small>Posição X {int(_pos["x"])} · Y {int(_pos["y"])} · '
+            f'{int(_pos["width"])} × {int(_pos["height"])} px · '
+            f'{len(selected_ids)} selecionado(s)</small></div>',
+            unsafe_allow_html=True,
+        )
+        st.selectbox(
+            "Visual",
+            options=[visual["id"] for visual in visuals],
+            format_func=lambda value: (
+                f"{visual_by_id[value]['label']} · {_visual_type_label(visual_by_id[value]['type'])}"
+            ),
+            key=selected_widget_key,
+            on_change=_select_visual,
+            args=(canvas_key, selected_widget_key),
+        )
+        selected_position = draft_positions[selected_id]
+        coordinates = st.columns(4)
+        coordinate_labels = {
+            "x": "X",
+            "y": "Y",
+            "width": "Largura",
+            "height": "Altura",
+        }
+        for index, field in enumerate(_POSITION_FIELDS):
+            minimum = 1 if field in ("width", "height") else 0
+            if field == "x":
+                maximum = page_width - selected_position["width"]
+            elif field == "y":
+                maximum = page_height - selected_position["height"]
+            elif field == "width":
+                maximum = page_width - selected_position["x"]
+            else:
+                maximum = page_height - selected_position["y"]
+            widget_key = _position_widget_key(canvas_key, selected_id, field)
+            with coordinates[index]:
+                st.number_input(
+                    coordinate_labels[field] + " (px)",
+                    min_value=float(minimum),
+                    max_value=float(maximum),
+                    step=1.0,
+                    format="%.0f",
+                    key=widget_key,
+                    on_change=_change_position,
+                    args=(canvas_key, selected_id, field, widget_key),
+                )
+
+    changed_positions = {
         visual_id: position
-        for visual_id, position in drafts_by_page[current_page_id].items()
-        if position != baseline_by_page[current_page_id][visual_id]
+        for visual_id, position in draft_positions.items()
+        if visual_id in baseline and position != baseline[visual_id]
     }
-    for current_page_id in drafts_by_page
-    if any(
-        position != baseline_by_page[current_page_id][visual_id]
-        for visual_id, position in drafts_by_page[current_page_id].items()
+    changed_positions_by_page = {
+        current_page_id: {
+            visual_id: position
+            for visual_id, position in drafts_by_page[current_page_id].items()
+            if position != baseline_by_page[current_page_id][visual_id]
+        }
+        for current_page_id in drafts_by_page
+        if any(
+            position != baseline_by_page[current_page_id][visual_id]
+            for visual_id, position in drafts_by_page[current_page_id].items()
+        )
+    }
+    st.divider()
+    save_columns = st.columns([1, 1.4, 1.6])
+    with save_columns[0]:
+        if st.button(
+            "Salvar posições desta página",
+            type="primary",
+            disabled=not changed_positions,
+            help="Grava somente X, Y, largura e altura dos visuais desta página.",
+        ):
+            try:
+                if backup_enabled:
+                    backup_path = create_backup(report_dir)
+                else:
+                    backup_path = None
+                updated_count = save_page_visual_positions(
+                    report_dir,
+                    page_id,
+                    changed_positions,
+                )
+            except (OSError, ValueError) as error:
+                st.error(f"Não foi possível salvar as posições: {error}")
+            else:
+                st.session_state[f"{canvas_key}_baseline_signature"] = _signature(
+                    draft_positions
+                )
+                if backup_path:
+                    st.success(
+                        f"{updated_count} visual(is) atualizado(s). Backup: {backup_path}"
+                    )
+                else:
+                    st.success(f"{updated_count} visual(is) atualizado(s) no PBIR.")
+                st.rerun()
+
+    with save_columns[1]:
+        if st.button(
+            "Salvar todas as páginas",
+            key="save_all_positions",
+            disabled=not changed_positions_by_page,
+            help="Grava as páginas com alterações no rascunho e cria um único backup ZIP.",
+        ):
+            try:
+                if backup_enabled:
+                    backup_path = create_backup(report_dir)
+                else:
+                    backup_path = None
+                updated_by_page = save_pages_visual_positions(
+                    report_dir,
+                    changed_positions_by_page,
+                )
+            except (OSError, ValueError) as error:
+                st.error(f"Não foi possível salvar todas as páginas: {error}")
+            else:
+                for saved_page_id in updated_by_page:
+                    saved_canvas_key = _canvas_key_for_page(report_dir, saved_page_id)
+                    st.session_state[f"{saved_canvas_key}_baseline_signature"] = _signature(
+                        drafts_by_page[saved_page_id]
+                    )
+                updated_count = sum(updated_by_page.values())
+                if backup_path:
+                    st.success(
+                        f"{updated_count} visual(is) atualizado(s) em "
+                        f"{len(updated_by_page)} página(s). Backup: {backup_path}"
+                    )
+                else:
+                    st.success(
+                        f"{updated_count} visual(is) atualizado(s) em "
+                        f"{len(updated_by_page)} página(s) no PBIR."
+                    )
+                st.rerun()
+
+    with save_columns[2]:
+        st.caption(
+            "Salve esta página ou todas as páginas com rascunho. "
+            "Feche o Power BI Desktop antes de gravar."
+        )
+
+
+
+with tab_conceitos:
+    st.subheader("Conceitos prontos · 60 30 10")
+    st.caption(
+        "Clique num conceito e veja a prévia no seu layout. Já vem 90% pronto: "
+        "cor, fundo, cartão, barras, título e letra combinando. "
+        "Você não precisa escolher cor nenhuma; alterar depois é opcional."
     )
-}
-st.divider()
-save_columns = st.columns([1, 1.4, 1, 1.6])
-with save_columns[0]:
-    if st.button(
-        "Salvar posições desta página",
-        type="primary",
-        disabled=not changed_positions,
-        help="Grava somente X, Y, largura e altura dos visuais desta página.",
-    ):
-        try:
-            if backup_enabled:
-                backup_path = create_backup(report_dir)
-            else:
-                backup_path = None
-            updated_count = save_page_visual_positions(
-                report_dir,
-                page_id,
-                changed_positions,
-            )
-        except (OSError, ValueError) as error:
-            st.error(f"Não foi possível salvar as posições: {error}")
-        else:
-            st.session_state[f"{canvas_key}_baseline_signature"] = _signature(
-                draft_positions
-            )
-            if backup_path:
-                st.success(
-                    f"{updated_count} visual(is) atualizado(s). Backup: {backup_path}"
+    _concept_keys = list(CONCEPTS)
+    for _row_start in range(0, len(_concept_keys), 5):
+        _columns = st.columns(5)
+        for _column, _key in zip(_columns, _concept_keys[_row_start:_row_start + 5]):
+            with _column:
+                st.markdown(
+                    _concept_card_html(
+                        _key,
+                        st.session_state.get("concept_selected") == _key,
+                    ),
+                    unsafe_allow_html=True,
                 )
-            else:
-                st.success(f"{updated_count} visual(is) atualizado(s) no PBIR.")
-            st.rerun()
+                st.button(
+                    "✓ Prévia aberta"
+                    if st.session_state.get("concept_selected") == _key
+                    else "Ver prévia",
+                    key=f"concept_preview_{_key}",
+                    type=(
+                        "primary"
+                        if st.session_state.get("concept_selected") == _key
+                        else "secondary"
+                    ),
+                    use_container_width=True,
+                    on_click=_select_concept,
+                    args=(_key,),
+                )
 
-with save_columns[1]:
-    if st.button(
-        "Salvar todas as páginas",
-        key="save_all_positions",
-        disabled=not changed_positions_by_page,
-        help="Grava as páginas com alterações no rascunho e cria um único backup ZIP.",
-    ):
-        try:
-            if backup_enabled:
-                backup_path = create_backup(report_dir)
-            else:
-                backup_path = None
-            updated_by_page = save_pages_visual_positions(
-                report_dir,
-                changed_positions_by_page,
+    _concept_applied = st.session_state.pop("concept_applied", None)
+    if _concept_applied:
+        st.success(_concept_applied)
+    _selected_concept = st.session_state.get("concept_selected")
+    if _selected_concept in CONCEPTS:
+        st.markdown(
+            _concept_preview_html(
+                _selected_concept,
+                page,
+                visuals,
+                draft_positions,
+                page_width,
+                page_height,
+            ),
+            unsafe_allow_html=True,
+        )
+        _apply_columns = st.columns([1, 2])
+        with _apply_columns[0]:
+            st.button(
+                f"Aplicar conceito {CONCEPTS[_selected_concept]['label']}",
+                key="apply_concept",
+                type="primary",
+                use_container_width=True,
+                on_click=_apply_concept,
+                args=(
+                    report_dir,
+                    _selected_concept,
+                    backup_enabled,
+                    page["name"],
+                ),
+                help=(
+                    "Grava tema, fundo e fundo/contorno/título de cada quadro "
+                    "no projeto, com backup ZIP. Não altera posições."
+                ),
             )
-        except (OSError, ValueError) as error:
-            st.error(f"Não foi possível salvar todas as páginas: {error}")
-        else:
-            for saved_page_id in updated_by_page:
-                saved_canvas_key = _canvas_key_for_page(report_dir, saved_page_id)
-                st.session_state[f"{saved_canvas_key}_baseline_signature"] = _signature(
-                    drafts_by_page[saved_page_id]
-                )
-            updated_count = sum(updated_by_page.values())
-            if backup_path:
-                st.success(
-                    f"{updated_count} visual(is) atualizado(s) em "
-                    f"{len(updated_by_page)} página(s). Backup: {backup_path}"
-                )
-            else:
-                st.success(
-                    f"{updated_count} visual(is) atualizado(s) em "
-                    f"{len(updated_by_page)} página(s) no PBIR."
-                )
-            st.rerun()
+        with _apply_columns[1]:
+            st.caption(
+                "Aplicar grava no projeto e aparece ao reabrir no Power BI Desktop. "
+                "A prévia usa valores de exemplo e aproxima a fonte com a do seu "
+                "computador; no tema gravado vai fonte que o Power BI tem "
+                f"({CONCEPTS[_selected_concept].get('title_font', 'Segoe UI Semibold')} "
+                "no título, Segoe UI no resto)."
+            )
 
-with save_columns[2]:
+
+    st.divider()
+    st.subheader("Deixar o BI bonito")
+    st.caption(
+        "Grava tema, fundo e cor/contorno de cada quadro com a paleta e o "
+        "fundo escolhidos na aba Layout. Não altera posições."
+    )
     if st.button(
         "✨ Deixar o BI bonito",
         disabled=not report_title.strip(),
@@ -1306,376 +1350,372 @@ with save_columns[2]:
                 st.success(message)
             st.rerun()
 
-with save_columns[3]:
-    st.caption(
-        "Salve a página selecionada ou todas as páginas com rascunhos. "
-        "Deixar o BI bonito grava tema, fundo e cor/contorno de cada quadro. "
-        "Feche o Power BI Desktop antes de gravar para evitar conflitos."
-    )
 
+with tab_objetos:
+    # ------------------------------------------------------------------
+    # Todos os objetos do BI: inventário completo, edição de qualquer
+    # objeto, criar componente, bookmarks, página, tema e recursos.
+    # Nada some silenciosamente: tipo desconhecido e pasta quebrada
+    # aparecem na lista com diagnóstico.
+    # ------------------------------------------------------------------
+    st.subheader("Todos os objetos do BI")
+    st.caption("Inventário completo, edição de qualquer objeto e criar componente.")
+    try:
+        _inventory = inventory(report_dir)
+        _coverage = coverage(_inventory)
+    except (OSError, ValueError) as error:
+        st.error(f"Não foi possível inventariar os objetos: {error}")
+        _inventory = None
+        _coverage = None
 
-# ------------------------------------------------------------------
-# Todos os objetos do BI: inventário completo, edição de qualquer
-# objeto, criar componente, bookmarks, página, tema e recursos.
-# Nada some silenciosamente: tipo desconhecido e pasta quebrada
-# aparecem na lista com diagnóstico.
-# ------------------------------------------------------------------
-st.divider()
-st.subheader("Todos os objetos do BI")
-try:
-    _inventory = inventory(report_dir)
-    _coverage = coverage(_inventory)
-except (OSError, ValueError) as error:
-    st.error(f"Não foi possível inventariar os objetos: {error}")
-    _inventory = None
-    _coverage = None
-
-if _inventory is not None:
-    _counts = _inventory["counts"]
-    _metric_cols = st.columns(5)
-    _metric_cols[0].metric("Páginas", _counts["pages"])
-    _metric_cols[1].metric("Objetos", _counts["objects"])
-    _metric_cols[2].metric("Editáveis", _coverage["objects_editable"])
-    _metric_cols[3].metric("Bookmarks", _counts["bookmarks"])
-    _metric_cols[4].metric("Recursos", _counts["resources"])
-    st.caption(
-        "Constam todos os objetos: páginas, visuais de qualquer tipo, "
-        "grupos e filhos, bookmarks, tema e recursos (imagem/fundo "
-        "embutido em base64 na exportação). "
-        "Tipos que existem NESTE projeto (é só a lista do que você "
-        f"tem hoje, não é limite): {', '.join(_coverage['types'])}. "
-        "A exportação leva QUALQUER tipo de gráfico/visual que "
-        "existir — donut, linha, área, mapa, tabela, matriz, funil, "
-        "cascata, medidor, KPI, personalizado etc. — porque vai o "
-        "documento completo de cada objeto. "
-        "Só leitura: " + "; ".join(_coverage["read_only"]) + "."
-    )
-    for _diag in _inventory["diagnostics"]:
-        st.warning(_diag)
-
-    _rows = []
-    for _page in _inventory["pages"]:
-        for _obj in _page["objects"]:
-            _pos = _obj.get("position") or {}
-            _rows.append({
-                "Página": _page["name"],
-                "Objeto": _obj["label"],
-                "Tipo": _visual_type_label(_obj["type"]),
-                "ID": _obj["id"],
-                "Grupo": _obj.get("parent_group") or "",
-                "Oculto": "sim" if _obj.get("is_hidden") else "",
-                "X": _pos.get("x"), "Y": _pos.get("y"),
-                "Largura": _pos.get("width"), "Altura": _pos.get("height"),
-                "Camada (z)": _pos.get("z"),
-                "Diagnóstico": _obj.get("diagnostic") or "",
-            })
-    st.dataframe(_rows, use_container_width=True, hide_index=True)
-
-    _page_objects = next(
-        (pg["objects"] for pg in _inventory["pages"] if pg["id"] == page_id), []
-    )
-    _obj_by_id = {obj["id"]: obj for obj in _page_objects}
-    _editable_ids = [obj["id"] for obj in _page_objects if obj.get("document")]
-    _groups = [obj["id"] for obj in _page_objects if obj["type"] == "visualGroup"]
-
-    def _backup_first() -> str:
-        if backup_enabled:
-            return f" Backup: {create_backup(report_dir)}"
-        return ""
-
-    if _editable_ids:
-        st.markdown("**Editar objeto** — qualquer objeto da página, não só gráfico")
-        _default_obj = selected_id if selected_id in _editable_ids else _editable_ids[0]
-        _edit_id = st.selectbox(
-            "Objeto para editar",
-            options=_editable_ids,
-            index=_editable_ids.index(_default_obj),
-            format_func=lambda value: (
-                f"{_obj_by_id[value]['label']} · "
-                f"{_visual_type_label(_obj_by_id[value]['type'])}"
-            ),
-            key=f"edit_object_{page_id}",
-        )
-        _obj = _obj_by_id[_edit_id]
-        _opos = _obj.get("position") or {}
-        _ecols = st.columns(4)
-        _new_x = _ecols[0].number_input("X (px)", value=float(_opos.get("x") or 0), key=f"eo_x_{_edit_id}")
-        _new_y = _ecols[1].number_input("Y (px)", value=float(_opos.get("y") or 0), key=f"eo_y_{_edit_id}")
-        _new_w = _ecols[2].number_input("Largura (px)", min_value=1.0, value=float(_opos.get("width") or 120), key=f"eo_w_{_edit_id}")
-        _new_h = _ecols[3].number_input("Altura (px)", min_value=1.0, value=float(_opos.get("height") or 60), key=f"eo_h_{_edit_id}")
-        _ecols2 = st.columns(4)
-        _new_z = _ecols2[0].number_input("Camada (z)", value=float(_opos.get("z") or 0), key=f"eo_z_{_edit_id}")
-        _new_tab = _ecols2[1].number_input("Ordem Tab", value=float(_opos.get("tabOrder") or 0), key=f"eo_tab_{_edit_id}")
-        _new_hidden = _ecols2[2].checkbox("Oculto ao abrir", value=bool(_obj.get("is_hidden")), key=f"eo_hidden_{_edit_id}")
-        _parent_options = [""] + [g for g in _groups if g != _edit_id]
-        _parent_value = _obj.get("parent_group") or ""
-        _new_parent = _ecols2[3].selectbox(
-            "Grupo pai", options=_parent_options,
-            index=_parent_options.index(_parent_value) if _parent_value in _parent_options else 0,
-            format_func=lambda value: value or "(sem grupo)",
-            key=f"eo_parent_{_edit_id}",
-        )
-        _ecols3 = st.columns(3)
-        _new_title = _ecols3[0].text_input("Título do quadro", value="", key=f"eo_title_{_edit_id}", help="Vazio mantém o título atual.")
-        _new_text = _ecols3[1].text_input("Texto (caixa de texto/botão/forma)", value=_obj.get("text") or "", key=f"eo_text_{_edit_id}")
-        _new_label = _ecols3[2].text_input("Nome do grupo", value=_obj["label"] if _obj["type"] == "visualGroup" else "", key=f"eo_label_{_edit_id}")
-        _ecols4 = st.columns(4)
-        def _hex(value, fallback):
-            return value if isinstance(value, str) and len(value) == 7 and value.startswith("#") else fallback
-        _new_bg = _ecols4[0].color_picker("Fundo do quadro", value=_hex(_obj.get("background"), "#151A2D"), key=f"eo_bg_{_edit_id}")
-        _new_border = _ecols4[1].color_picker("Contorno", value=_hex(_obj.get("border"), "#00F0FF"), key=f"eo_border_{_edit_id}")
-        _new_title_color = _ecols4[2].color_picker("Cor do título", value=_hex(_obj.get("title_color"), "#FFFFFF"), key=f"eo_tcolor_{_edit_id}")
-        _new_fill = _ecols4[3].color_picker("Preenchimento da forma", value="#151A2D", key=f"eo_fill_{_edit_id}")
-        _action = _obj.get("action") or {}
-        _ecols5 = st.columns(2)
-        _action_types = ["", "PageNavigation", "Bookmark", "Back", "WebUrl"]
-        _current_action = _action.get("type") if _action.get("type") in _action_types else ""
-        _new_action_type = _ecols5[0].selectbox(
-            "Ação ao clicar", options=_action_types,
-            index=_action_types.index(_current_action or ""),
-            format_func=lambda value: {
-                "": "(sem ação)", "PageNavigation": "Ir para página",
-                "Bookmark": "Aplicar bookmark", "Back": "Voltar",
-                "WebUrl": "Abrir endereço web",
-            }[value],
-            key=f"eo_action_{_edit_id}",
-        )
-        _targets = (
-            [pg["id"] for pg in _inventory["pages"]]
-            + [bm["id"] for bm in _inventory["bookmarks"]]
-        )
-        _current_target = (
-            _action.get("navigationSection") or _action.get("bookmark")
-            or _action.get("webUrl") or ""
-        )
-        _new_action_target = _ecols5[1].text_input(
-            "Destino da ação (ID da página/bookmark ou endereço)",
-            value=str(_current_target), key=f"eo_target_{_edit_id}",
-            help="IDs disponíveis: " + (", ".join(_targets) or "nenhum"),
-        )
-        _bcols = st.columns(3)
-        if _bcols[0].button("Salvar objeto", type="primary", key="save_object"):
-            try:
-                _msg = edit_object(report_dir, page_id, _edit_id, {
-                    "x": _new_x, "y": _new_y, "width": _new_w, "height": _new_h,
-                    "z": int(_new_z), "tabOrder": int(_new_tab),
-                    "is_hidden": _new_hidden,
-                    "parent_group": _new_parent,
-                    "title": _new_title or None,
-                    "text": _new_text if _obj["type"] in ("textbox", "actionButton", "basicShape", "shape") else None,
-                    "label": _new_label or None,
-                    "background": _new_bg, "border": _new_border,
-                    "title_color": _new_title_color, "fill": _new_fill,
-                    "action_type": _new_action_type,
-                    "action_target": _new_action_target,
-                })
-                st.success(_msg + _backup_first())
-                st.rerun()
-            except (OSError, ValueError) as error:
-                st.error(f"Não foi possível salvar o objeto: {error}")
-        if _bcols[1].button("Duplicar objeto", key="duplicate_object"):
-            try:
-                _new_id = duplicate_object(report_dir, page_id, _edit_id)
-                st.success(f"Objeto duplicado: {_new_id}." + _backup_first())
-                st.rerun()
-            except (OSError, ValueError) as error:
-                st.error(f"Não foi possível duplicar: {error}")
-        if _bcols[2].button("Excluir objeto", key="delete_object"):
-            try:
-                _msg = delete_object(report_dir, page_id, _edit_id)
-                st.success(_msg + _backup_first())
-                st.rerun()
-            except (OSError, ValueError) as error:
-                st.error(f"Não foi possível excluir: {error}")
-
-    st.markdown("**Criar componente** — clique na lista, ele nasce pronto e você junta")
-    _ccols = st.columns(3)
-    _create_kind = _ccols[0].selectbox(
-        "Componente", options=list(CREATABLE),
-        format_func=lambda value: CREATABLE[value], key="create_kind",
-    )
-    _create_text = _ccols[1].text_input("Texto/nome do componente", value="", key="create_text")
-    _image_resources = [
-        r["name"] for r in _inventory["resources"]
-        if r["name"].casefold().endswith((".png", ".jpg", ".jpeg", ".svg", ".gif"))
-    ]
-    _create_resource = _ccols[2].selectbox(
-        "Imagem (recurso existente)",
-        options=_image_resources or [""],
-        format_func=lambda value: value or "(nenhuma imagem registrada)",
-        key="create_resource",
-    )
-    if st.button("Criar componente nesta página", key="create_component"):
-        try:
-            _created = create_object(
-                report_dir, page_id, _create_kind,
-                text=_create_text, resource_name=_create_resource,
+    if _inventory is not None:
+        _counts = _inventory["counts"]
+        _metric_cols = st.columns(5)
+        _metric_cols[0].metric("Páginas", _counts["pages"])
+        _metric_cols[1].metric("Objetos", _counts["objects"])
+        _metric_cols[2].metric("Editáveis", _coverage["objects_editable"])
+        _metric_cols[3].metric("Bookmarks", _counts["bookmarks"])
+        _metric_cols[4].metric("Recursos", _counts["resources"])
+        with st.expander("O que consta e o que é só leitura"):
+            st.caption(
+                "Constam todos os objetos: páginas, visuais de qualquer tipo, "
+                "grupos e filhos, bookmarks, tema e recursos (imagem/fundo "
+                "embutido em base64 na exportação)."
             )
-            st.success(f"Componente criado: {_created}." + _backup_first())
-            st.rerun()
-        except (OSError, ValueError) as error:
-            st.error(f"Não foi possível criar o componente: {error}")
-
-    with st.expander("Bookmarks, página, tema e recursos"):
-        st.markdown("**Bookmarks**")
-        if _inventory["bookmarks"]:
-            for _bm in _inventory["bookmarks"]:
-                st.write(
-                    f"- **{_bm['label']}** (`{_bm['id']}`) · opções: "
-                    f"{_bm.get('options') or {}}"
-                    + (f" · ⚠️ {_bm['diagnostic']}" if _bm.get("diagnostic") else "")
-                )
-            _bm_ids = [bm["id"] for bm in _inventory["bookmarks"] if bm.get("document")]
-            if _bm_ids:
-                _bm_by_id = {bm["id"]: bm for bm in _inventory["bookmarks"]}
-                _edit_bm = st.selectbox("Bookmark para editar", options=_bm_ids,
-                    format_func=lambda value: _bm_by_id[value]["label"], key="edit_bookmark_id")
-                _bm_label = st.text_input("Nome do bookmark",
-                    value=_bm_by_id[_edit_bm]["label"], key=f"bm_label_{_edit_bm}")
-                _bm_options = _bm_by_id[_edit_bm].get("options") or {}
-                _bm_data_off = st.checkbox("Dados desligados (não reseta filtro)",
-                    value=bool(_bm_options.get("suppressData")), key=f"bm_data_{_edit_bm}")
-                _bm_cols = st.columns(2)
-                if _bm_cols[0].button("Salvar bookmark", key="save_bookmark"):
-                    try:
-                        _msg = edit_bookmark(report_dir, _edit_bm, {
-                            "label": _bm_label, "suppressData": _bm_data_off,
-                        })
-                        st.success(_msg + _backup_first()); st.rerun()
-                    except (OSError, ValueError) as error:
-                        st.error(str(error))
-                if _bm_cols[1].button("Excluir bookmark", key="delete_bookmark"):
-                    try:
-                        _msg = delete_bookmark(report_dir, _edit_bm)
-                        st.success(_msg + _backup_first()); st.rerun()
-                    except (OSError, ValueError) as error:
-                        st.error(str(error))
-        else:
-            st.caption("Nenhum bookmark neste relatório ainda.")
-        _new_bm_name = st.text_input("Nome do bookmark novo (captura mostrar/esconder desta página)",
-            value="", key="new_bookmark_name")
-        if st.button("Criar bookmark desta página", key="create_bookmark"):
-            try:
-                _created_bm = create_bookmark(report_dir, page_id, _new_bm_name)
-                st.success(f"Bookmark criado: {_created_bm}." + _backup_first())
-                st.rerun()
-            except (OSError, ValueError) as error:
-                st.error(str(error))
-
-        st.markdown("**Página**")
-        _pcols = st.columns(4)
-        _page_name = _pcols[0].text_input("Nome da página", value=page["name"], key=f"page_name_{page_id}")
-        _page_w = _pcols[1].number_input("Largura", min_value=100, value=int(page_width), key=f"page_w_{page_id}")
-        _page_h = _pcols[2].number_input("Altura", min_value=100, value=int(page_height), key=f"page_h_{page_id}")
-        _page_bg = _pcols[3].color_picker("Fundo da página (cor)", value="#090B14", key=f"page_bg_{page_id}")
-        _pcols2 = st.columns(3)
-        _display_options = ["FitToPage", "FitToWidth", "ActualSize"]
-        _page_display = _pcols2[0].selectbox("Exibição", options=_display_options,
-            index=_display_options.index(page.get("display_option"))
-            if page.get("display_option") in _display_options else 0,
-            key=f"page_display_{page_id}")
-        _page_order = _pcols2[1].number_input("Ordem (0 = primeira)", min_value=0,
-            value=int(next((pg["order"] for pg in _inventory["pages"] if pg["id"] == page_id), 0)),
-            key=f"page_order_{page_id}")
-        _page_hidden = _pcols2[2].checkbox("Página oculta",
-            value=page.get("visibility") == "Hidden", key=f"page_hidden_{page_id}")
-        if st.button("Salvar página", key="save_page"):
-            try:
-                _msg = edit_page(report_dir, page_id, {
-                    "name": _page_name, "width": int(_page_w), "height": int(_page_h),
-                    "display_option": _page_display,
-                    "visibility": "Hidden" if _page_hidden else "",
-                    "background_color": _page_bg,
-                    "order": int(_page_order),
-                })
-                st.success(_msg + _backup_first()); st.rerun()
-            except (OSError, ValueError) as error:
-                st.error(str(error))
-
-        st.markdown("**Tema e recursos registrados**")
-        _theme = _inventory.get("theme")
-        st.write(
-            f"Tema: **{_theme['name']}** (`{_theme['path']}`)"
-            if _theme else "Tema: nenhum tema customizado registrado."
-        )
-        for _resource in _inventory["resources"]:
-            if _resource.get("is_base_theme"):
-                _size = (
-                    "tema base do Power BI — o arquivo fica no "
-                    "Desktop, não na pasta do projeto; está tudo certo"
-                )
-            elif _resource.get("size") is not None:
-                _size = f"{_resource['size']} bytes"
-            else:
-                _size = "⚠️ sem arquivo no projeto"
-            st.write(
-                f"- `{_resource['path']}` · {_size} · "
-                + (f"registrado ({_resource.get('type') or 'recurso'})"
-                   if _resource["registered"] else "⚠️ sem registro em report.json")
+            st.caption(
+                "Tipos que existem NESTE projeto (é só a lista do que você "
+                f"tem hoje, não é limite): {', '.join(_coverage['types'])}. "
+                "A exportação leva QUALQUER tipo de gráfico/visual que "
+                "existir — donut, linha, área, mapa, tabela, matriz, funil, "
+                "cascata, medidor, KPI, personalizado etc. — porque vai o "
+                "documento completo de cada objeto."
             )
-        st.caption(
-            "Imagem/fundo vai EMBUTIDO na exportação completa, dentro "
-            "do JSON em base64 (nome, tipo e tamanho junto). Importar "
-            "recria o arquivo aqui no projeto e o registro dele. "
-            "O tema base do Power BI (BaseThemes/...) não vai embutido: "
-            "o arquivo dele fica no Desktop e está tudo certo. "
-            "Outro recurso registrado sem arquivo consta com aviso."
-        )
+            st.caption("Só leitura: " + "; ".join(_coverage["read_only"]) + ".")
+        for _diag in _inventory["diagnostics"]:
+            st.warning(_diag)
 
-st.subheader("Levar e trazer o layout em JSON")
-st.caption(
-    "Exportação completa: constam TODOS os objetos — páginas, visuais de "
-    "QUALQUER tipo de gráfico (donut, linha, área, mapa, tabela, matriz, "
-    "funil, cascata, medidor, KPI, personalizado etc.), grupos e filhos, "
-    "bookmarks, tema e recursos, com imagem/fundo EMBUTIDO no JSON em "
-    "base64. Importar recria os arquivos de imagem/fundo no projeto."
-)
-try:
-    _complete_document = build_complete_document(report_dir, drafts_by_page)
-    _complete_json = json.dumps(
-        _complete_document, ensure_ascii=False, indent=2
-    ).encode("utf-8")
-except (OSError, ValueError) as _complete_error:
-    _complete_json = None
-    st.error(f"Não foi possível montar a exportação completa: {_complete_error}")
-_complete_cols = st.columns([1, 1.5, 1])
-with _complete_cols[0]:
-    st.download_button(
-        "Exportar TODOS os objetos (JSON v2)",
-        data=_complete_json or b"{}",
-        file_name=f"{report_dir.name}_completo.json",
-        mime="application/json",
-        key="download_complete_json",
-        disabled=_complete_json is None,
-        on_click="ignore",
-        help="Todos os objetos do BI, qualquer tipo de gráfico, com formatação, ação, grupo, bookmark, tema e imagem/fundo embutido em base64.",
-    )
-with _complete_cols[1]:
-    _complete_upload = st.file_uploader(
-        "Exportação completa (.json v2)",
-        type=["json"],
-        key="complete_json_upload",
-        max_upload_size=50,
-        help="Importar grava nos arquivos PBIR (com backup), recriando imagem/fundo embutido. Objeto removido da lista é excluído.",
-    )
-with _complete_cols[2]:
-    if st.button(
-        "Importar completa e gravar",
-        key="import_complete_json",
-        disabled=_complete_upload is None,
-    ):
-        try:
-            _document = parse_complete_document(_complete_upload.getvalue())
-            _backup_note = ""
+        _rows = []
+        for _page in _inventory["pages"]:
+            for _obj in _page["objects"]:
+                _pos = _obj.get("position") or {}
+                _rows.append({
+                    "Página": _page["name"],
+                    "Objeto": _obj["label"],
+                    "Tipo": _visual_type_label(_obj["type"]),
+                    "ID": _obj["id"],
+                    "Grupo": _obj.get("parent_group") or "",
+                    "Oculto": "sim" if _obj.get("is_hidden") else "",
+                    "X": _pos.get("x"), "Y": _pos.get("y"),
+                    "Largura": _pos.get("width"), "Altura": _pos.get("height"),
+                    "Camada (z)": _pos.get("z"),
+                    "Diagnóstico": _obj.get("diagnostic") or "",
+                })
+        st.dataframe(_rows, use_container_width=True, hide_index=True)
+
+        _page_objects = next(
+            (pg["objects"] for pg in _inventory["pages"] if pg["id"] == page_id), []
+        )
+        _obj_by_id = {obj["id"]: obj for obj in _page_objects}
+        _editable_ids = [obj["id"] for obj in _page_objects if obj.get("document")]
+        _groups = [obj["id"] for obj in _page_objects if obj["type"] == "visualGroup"]
+
+        def _backup_first() -> str:
             if backup_enabled:
-                _backup_note = f" Backup: {create_backup(report_dir)}"
-            _result = apply_complete_document(report_dir, _document)
-            st.success(
-                f"Exportação completa gravada: {_result['written']}."
-                + _backup_note
+                return f" Backup: {create_backup(report_dir)}"
+            return ""
+
+        if _editable_ids:
+            st.markdown("**Editar objeto** — qualquer objeto da página, não só gráfico")
+            _default_obj = selected_id if selected_id in _editable_ids else _editable_ids[0]
+            _edit_id = st.selectbox(
+                "Objeto para editar",
+                options=_editable_ids,
+                index=_editable_ids.index(_default_obj),
+                format_func=lambda value: (
+                    f"{_obj_by_id[value]['label']} · "
+                    f"{_visual_type_label(_obj_by_id[value]['type'])}"
+                ),
+                key=f"edit_object_{page_id}",
             )
-            for _note in _result["notes"]:
-                st.caption(_note)
-            st.rerun()
-        except (OSError, ValueError) as error:
-            st.error(f"Não foi possível importar a exportação completa: {error}")
+            _obj = _obj_by_id[_edit_id]
+            _opos = _obj.get("position") or {}
+            _ecols = st.columns(4)
+            _new_x = _ecols[0].number_input("X (px)", value=float(_opos.get("x") or 0), key=f"eo_x_{_edit_id}")
+            _new_y = _ecols[1].number_input("Y (px)", value=float(_opos.get("y") or 0), key=f"eo_y_{_edit_id}")
+            _new_w = _ecols[2].number_input("Largura (px)", min_value=1.0, value=float(_opos.get("width") or 120), key=f"eo_w_{_edit_id}")
+            _new_h = _ecols[3].number_input("Altura (px)", min_value=1.0, value=float(_opos.get("height") or 60), key=f"eo_h_{_edit_id}")
+            _ecols2 = st.columns(4)
+            _new_z = _ecols2[0].number_input("Camada (z)", value=float(_opos.get("z") or 0), key=f"eo_z_{_edit_id}")
+            _new_tab = _ecols2[1].number_input("Ordem Tab", value=float(_opos.get("tabOrder") or 0), key=f"eo_tab_{_edit_id}")
+            _new_hidden = _ecols2[2].checkbox("Oculto ao abrir", value=bool(_obj.get("is_hidden")), key=f"eo_hidden_{_edit_id}")
+            _parent_options = [""] + [g for g in _groups if g != _edit_id]
+            _parent_value = _obj.get("parent_group") or ""
+            _new_parent = _ecols2[3].selectbox(
+                "Grupo pai", options=_parent_options,
+                index=_parent_options.index(_parent_value) if _parent_value in _parent_options else 0,
+                format_func=lambda value: value or "(sem grupo)",
+                key=f"eo_parent_{_edit_id}",
+            )
+            _ecols3 = st.columns(3)
+            _new_title = _ecols3[0].text_input("Título do quadro", value="", key=f"eo_title_{_edit_id}", help="Vazio mantém o título atual.")
+            _new_text = _ecols3[1].text_input("Texto (caixa de texto/botão/forma)", value=_obj.get("text") or "", key=f"eo_text_{_edit_id}")
+            _new_label = _ecols3[2].text_input("Nome do grupo", value=_obj["label"] if _obj["type"] == "visualGroup" else "", key=f"eo_label_{_edit_id}")
+            _ecols4 = st.columns(4)
+            def _hex(value, fallback):
+                return value if isinstance(value, str) and len(value) == 7 and value.startswith("#") else fallback
+            _new_bg = _ecols4[0].color_picker("Fundo do quadro", value=_hex(_obj.get("background"), "#151A2D"), key=f"eo_bg_{_edit_id}")
+            _new_border = _ecols4[1].color_picker("Contorno", value=_hex(_obj.get("border"), "#00F0FF"), key=f"eo_border_{_edit_id}")
+            _new_title_color = _ecols4[2].color_picker("Cor do título", value=_hex(_obj.get("title_color"), "#FFFFFF"), key=f"eo_tcolor_{_edit_id}")
+            _new_fill = _ecols4[3].color_picker("Preenchimento da forma", value="#151A2D", key=f"eo_fill_{_edit_id}")
+            _action = _obj.get("action") or {}
+            _ecols5 = st.columns(2)
+            _action_types = ["", "PageNavigation", "Bookmark", "Back", "WebUrl"]
+            _current_action = _action.get("type") if _action.get("type") in _action_types else ""
+            _new_action_type = _ecols5[0].selectbox(
+                "Ação ao clicar", options=_action_types,
+                index=_action_types.index(_current_action or ""),
+                format_func=lambda value: {
+                    "": "(sem ação)", "PageNavigation": "Ir para página",
+                    "Bookmark": "Aplicar bookmark", "Back": "Voltar",
+                    "WebUrl": "Abrir endereço web",
+                }[value],
+                key=f"eo_action_{_edit_id}",
+            )
+            _targets = (
+                [pg["id"] for pg in _inventory["pages"]]
+                + [bm["id"] for bm in _inventory["bookmarks"]]
+            )
+            _current_target = (
+                _action.get("navigationSection") or _action.get("bookmark")
+                or _action.get("webUrl") or ""
+            )
+            _new_action_target = _ecols5[1].text_input(
+                "Destino da ação (ID da página/bookmark ou endereço)",
+                value=str(_current_target), key=f"eo_target_{_edit_id}",
+                help="IDs disponíveis: " + (", ".join(_targets) or "nenhum"),
+            )
+            _bcols = st.columns(3)
+            if _bcols[0].button("Salvar objeto", type="primary", key="save_object"):
+                try:
+                    _msg = edit_object(report_dir, page_id, _edit_id, {
+                        "x": _new_x, "y": _new_y, "width": _new_w, "height": _new_h,
+                        "z": int(_new_z), "tabOrder": int(_new_tab),
+                        "is_hidden": _new_hidden,
+                        "parent_group": _new_parent,
+                        "title": _new_title or None,
+                        "text": _new_text if _obj["type"] in ("textbox", "actionButton", "basicShape", "shape") else None,
+                        "label": _new_label or None,
+                        "background": _new_bg, "border": _new_border,
+                        "title_color": _new_title_color, "fill": _new_fill,
+                        "action_type": _new_action_type,
+                        "action_target": _new_action_target,
+                    })
+                    st.success(_msg + _backup_first())
+                    st.rerun()
+                except (OSError, ValueError) as error:
+                    st.error(f"Não foi possível salvar o objeto: {error}")
+            if _bcols[1].button("Duplicar objeto", key="duplicate_object"):
+                try:
+                    _new_id = duplicate_object(report_dir, page_id, _edit_id)
+                    st.success(f"Objeto duplicado: {_new_id}." + _backup_first())
+                    st.rerun()
+                except (OSError, ValueError) as error:
+                    st.error(f"Não foi possível duplicar: {error}")
+            if _bcols[2].button("Excluir objeto", key="delete_object"):
+                try:
+                    _msg = delete_object(report_dir, page_id, _edit_id)
+                    st.success(_msg + _backup_first())
+                    st.rerun()
+                except (OSError, ValueError) as error:
+                    st.error(f"Não foi possível excluir: {error}")
+
+        st.markdown("**Criar componente** — clique na lista, ele nasce pronto e você junta")
+        _ccols = st.columns(3)
+        _create_kind = _ccols[0].selectbox(
+            "Componente", options=list(CREATABLE),
+            format_func=lambda value: CREATABLE[value], key="create_kind",
+        )
+        _create_text = _ccols[1].text_input("Texto/nome do componente", value="", key="create_text")
+        _image_resources = [
+            r["name"] for r in _inventory["resources"]
+            if r["name"].casefold().endswith((".png", ".jpg", ".jpeg", ".svg", ".gif"))
+        ]
+        _create_resource = _ccols[2].selectbox(
+            "Imagem (recurso existente)",
+            options=_image_resources or [""],
+            format_func=lambda value: value or "(nenhuma imagem registrada)",
+            key="create_resource",
+        )
+        if st.button("Criar componente nesta página", key="create_component"):
+            try:
+                _created = create_object(
+                    report_dir, page_id, _create_kind,
+                    text=_create_text, resource_name=_create_resource,
+                )
+                st.success(f"Componente criado: {_created}." + _backup_first())
+                st.rerun()
+            except (OSError, ValueError) as error:
+                st.error(f"Não foi possível criar o componente: {error}")
+
+        with st.expander("Bookmarks, página, tema e recursos"):
+            st.markdown("**Bookmarks**")
+            if _inventory["bookmarks"]:
+                for _bm in _inventory["bookmarks"]:
+                    st.write(
+                        f"- **{_bm['label']}** (`{_bm['id']}`) · opções: "
+                        f"{_bm.get('options') or {}}"
+                        + (f" · ⚠️ {_bm['diagnostic']}" if _bm.get("diagnostic") else "")
+                    )
+                _bm_ids = [bm["id"] for bm in _inventory["bookmarks"] if bm.get("document")]
+                if _bm_ids:
+                    _bm_by_id = {bm["id"]: bm for bm in _inventory["bookmarks"]}
+                    _edit_bm = st.selectbox("Bookmark para editar", options=_bm_ids,
+                        format_func=lambda value: _bm_by_id[value]["label"], key="edit_bookmark_id")
+                    _bm_label = st.text_input("Nome do bookmark",
+                        value=_bm_by_id[_edit_bm]["label"], key=f"bm_label_{_edit_bm}")
+                    _bm_options = _bm_by_id[_edit_bm].get("options") or {}
+                    _bm_data_off = st.checkbox("Dados desligados (não reseta filtro)",
+                        value=bool(_bm_options.get("suppressData")), key=f"bm_data_{_edit_bm}")
+                    _bm_cols = st.columns(2)
+                    if _bm_cols[0].button("Salvar bookmark", key="save_bookmark"):
+                        try:
+                            _msg = edit_bookmark(report_dir, _edit_bm, {
+                                "label": _bm_label, "suppressData": _bm_data_off,
+                            })
+                            st.success(_msg + _backup_first()); st.rerun()
+                        except (OSError, ValueError) as error:
+                            st.error(str(error))
+                    if _bm_cols[1].button("Excluir bookmark", key="delete_bookmark"):
+                        try:
+                            _msg = delete_bookmark(report_dir, _edit_bm)
+                            st.success(_msg + _backup_first()); st.rerun()
+                        except (OSError, ValueError) as error:
+                            st.error(str(error))
+            else:
+                st.caption("Nenhum bookmark neste relatório ainda.")
+            _new_bm_name = st.text_input("Nome do bookmark novo (captura mostrar/esconder desta página)",
+                value="", key="new_bookmark_name")
+            if st.button("Criar bookmark desta página", key="create_bookmark"):
+                try:
+                    _created_bm = create_bookmark(report_dir, page_id, _new_bm_name)
+                    st.success(f"Bookmark criado: {_created_bm}." + _backup_first())
+                    st.rerun()
+                except (OSError, ValueError) as error:
+                    st.error(str(error))
+
+            st.markdown("**Página**")
+            _pcols = st.columns(4)
+            _page_name = _pcols[0].text_input("Nome da página", value=page["name"], key=f"page_name_{page_id}")
+            _page_w = _pcols[1].number_input("Largura", min_value=100, value=int(page_width), key=f"page_w_{page_id}")
+            _page_h = _pcols[2].number_input("Altura", min_value=100, value=int(page_height), key=f"page_h_{page_id}")
+            _page_bg = _pcols[3].color_picker("Fundo da página (cor)", value="#090B14", key=f"page_bg_{page_id}")
+            _pcols2 = st.columns(3)
+            _display_options = ["FitToPage", "FitToWidth", "ActualSize"]
+            _page_display = _pcols2[0].selectbox("Exibição", options=_display_options,
+                index=_display_options.index(page.get("display_option"))
+                if page.get("display_option") in _display_options else 0,
+                key=f"page_display_{page_id}")
+            _page_order = _pcols2[1].number_input("Ordem (0 = primeira)", min_value=0,
+                value=int(next((pg["order"] for pg in _inventory["pages"] if pg["id"] == page_id), 0)),
+                key=f"page_order_{page_id}")
+            _page_hidden = _pcols2[2].checkbox("Página oculta",
+                value=page.get("visibility") == "Hidden", key=f"page_hidden_{page_id}")
+            if st.button("Salvar página", key="save_page"):
+                try:
+                    _msg = edit_page(report_dir, page_id, {
+                        "name": _page_name, "width": int(_page_w), "height": int(_page_h),
+                        "display_option": _page_display,
+                        "visibility": "Hidden" if _page_hidden else "",
+                        "background_color": _page_bg,
+                        "order": int(_page_order),
+                    })
+                    st.success(_msg + _backup_first()); st.rerun()
+                except (OSError, ValueError) as error:
+                    st.error(str(error))
+
+            st.markdown("**Tema e recursos registrados**")
+            _theme = _inventory.get("theme")
+            st.write(
+                f"Tema: **{_theme['name']}** (`{_theme['path']}`)"
+                if _theme else "Tema: nenhum tema customizado registrado."
+            )
+            for _resource in _inventory["resources"]:
+                if _resource.get("is_base_theme"):
+                    _size = (
+                        "tema base do Power BI — o arquivo fica no "
+                        "Desktop, não na pasta do projeto; está tudo certo"
+                    )
+                elif _resource.get("size") is not None:
+                    _size = f"{_resource['size']} bytes"
+                else:
+                    _size = "⚠️ sem arquivo no projeto"
+                st.write(
+                    f"- `{_resource['path']}` · {_size} · "
+                    + (f"registrado ({_resource.get('type') or 'recurso'})"
+                       if _resource["registered"] else "⚠️ sem registro em report.json")
+                )
+            st.caption(
+                "Imagem/fundo vai EMBUTIDO na exportação completa, dentro "
+                "do JSON em base64 (nome, tipo e tamanho junto). Importar "
+                "recria o arquivo aqui no projeto e o registro dele. "
+                "O tema base do Power BI (BaseThemes/...) não vai embutido: "
+                "o arquivo dele fica no Desktop e está tudo certo. "
+                "Outro recurso registrado sem arquivo consta com aviso."
+            )
+
+
+with tab_json:
+    st.subheader("Levar e trazer o layout em JSON")
+    st.caption(
+        "Exportação completa: TODOS os objetos, qualquer tipo de gráfico, "
+        "com imagem/fundo embutido no JSON. Importar recria os arquivos."
+    )
+    try:
+        _complete_document = build_complete_document(report_dir, drafts_by_page)
+        _complete_json = json.dumps(
+            _complete_document, ensure_ascii=False, indent=2
+        ).encode("utf-8")
+    except (OSError, ValueError) as _complete_error:
+        _complete_json = None
+        st.error(f"Não foi possível montar a exportação completa: {_complete_error}")
+    _complete_cols = st.columns([1, 1.5, 1])
+    with _complete_cols[0]:
+        st.download_button(
+            "Exportar TODOS os objetos (JSON v2)",
+            data=_complete_json or b"{}",
+            file_name=f"{report_dir.name}_completo.json",
+            mime="application/json",
+            key="download_complete_json",
+            disabled=_complete_json is None,
+            on_click="ignore",
+            help="Todos os objetos do BI, qualquer tipo de gráfico, com formatação, ação, grupo, bookmark, tema e imagem/fundo embutido em base64.",
+        )
+    with _complete_cols[1]:
+        _complete_upload = st.file_uploader(
+            "Exportação completa (.json v2)",
+            type=["json"],
+            key="complete_json_upload",
+            max_upload_size=50,
+            help="Importar grava nos arquivos PBIR (com backup), recriando imagem/fundo embutido. Objeto removido da lista é excluído.",
+        )
+    with _complete_cols[2]:
+        if st.button(
+            "Importar completa e gravar",
+            key="import_complete_json",
+            disabled=_complete_upload is None,
+        ):
+            try:
+                _document = parse_complete_document(_complete_upload.getvalue())
+                _backup_note = ""
+                if backup_enabled:
+                    _backup_note = f" Backup: {create_backup(report_dir)}"
+                _result = apply_complete_document(report_dir, _document)
+                st.success(
+                    f"Exportação completa gravada: {_result['written']}."
+                    + _backup_note
+                )
+                for _note in _result["notes"]:
+                    st.caption(_note)
+                st.rerun()
+            except (OSError, ValueError) as error:
+                st.error(f"Não foi possível importar a exportação completa: {error}")
