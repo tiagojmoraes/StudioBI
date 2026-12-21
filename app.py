@@ -939,7 +939,7 @@ with tab_layout:
     _margin_cap = max(min(page_width, page_height) // 2 - 1, 0)
     _gap_cap = max(min(page_width, page_height) // 2, 0)
     st.session_state.setdefault("layout_choice", _LAYOUT_OPTIONS[0])
-    st.session_state.setdefault("pattern_choice", "neon_grid")
+    st.session_state.setdefault("pattern_choice", "limpo")
     st.session_state.setdefault("palette_choice", _PALETTE_OPTIONS[0])
     st.session_state.setdefault(
         "accent_choice", PALETTES[st.session_state["palette_choice"]]["accent"]
