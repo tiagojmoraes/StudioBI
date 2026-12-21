@@ -430,6 +430,11 @@ def _visual_kind(folder_name: str, visual_type: str) -> str:
         return "filter"
     if "card" in name or "card" in kind:
         return "card"
+    if kind in ("textbox", "basicshape", "shape", "image", "actionbutton",
+                "pagenavigator", "bookmarknavigator", "visualgroup"):
+        return "component"
+    if "table" in kind or "matrix" in kind or kind == "pivottable":
+        return "table"
     return "chart"
 
 
@@ -457,60 +462,150 @@ def _visual_label(visual: dict[str, Any], fallback: str) -> str:
 
 
 def _load_pages(report_dir: Path) -> list[dict[str, Any]]:
+    """Todas as páginas e TODOS os objetos, na ordem de pages.json.
+
+    Grupo, filho de grupo, texto, forma, botão, navegador e tipo
+    desconhecido entram na lista. Pasta sem visual.json ou ilegível
+    entra como objeto de diagnóstico, nunca some silenciosamente.
+    """
     pages_root = report_dir / "definition" / "pages"
     if not pages_root.is_dir():
         raise FileNotFoundError(f"Não encontrei as páginas PBIR em: {pages_root}")
 
+    order: list[str] = []
+    active_page = None
+    pages_meta_file = pages_root / "pages.json"
+    if pages_meta_file.is_file():
+        try:
+            meta = _read_json(pages_meta_file)
+            order = [n for n in meta.get("pageOrder") or [] if isinstance(n, str)]
+            active_page = meta.get("activePageName")
+        except (OSError, ValueError):
+            order = []
+    folders = {path.name: path for path in pages_root.iterdir() if path.is_dir()}
+    ordered = [name for name in order if name in folders]
+    ordered += [name for name in sorted(folders) if name not in ordered]
+
     pages: list[dict[str, Any]] = []
-    for page_folder in sorted(path for path in pages_root.iterdir() if path.is_dir()):
+    for folder_name in ordered:
+        page_folder = folders[folder_name]
         page_file = page_folder / "page.json"
-        if not page_file.is_file():
-            continue
-        page = _read_json(page_file)
+        page: dict[str, Any] = {}
+        diagnostics: list[str] = []
+        if page_file.is_file():
+            try:
+                page = _read_json(page_file)
+            except (OSError, ValueError) as error:
+                diagnostics.append(f"page.json ilegível: {error}")
+        else:
+            diagnostics.append("Pasta de página sem page.json.")
         try:
             width = int(page.get("width", CANVAS_WIDTH))
             height = int(page.get("height", CANVAS_HEIGHT))
-        except (TypeError, ValueError) as error:
-            raise ValueError(f"Dimensões inválidas em {page_file}.") from error
+        except (TypeError, ValueError):
+            width, height = CANVAS_WIDTH, CANVAS_HEIGHT
+            diagnostics.append("Dimensões inválidas; usando padrão do canvas.")
         if width <= 0 or height <= 0:
-            raise ValueError(f"As dimensões da página devem ser positivas: {page_file}")
+            width, height = CANVAS_WIDTH, CANVAS_HEIGHT
 
         visuals: list[dict[str, Any]] = []
         visuals_dir = page_folder / "visuals"
-        if visuals_dir.is_dir():
-            for visual_folder in sorted(path for path in visuals_dir.iterdir() if path.is_dir()):
-                visual_file = visual_folder / "visual.json"
-                if not visual_file.is_file():
-                    continue
-                visual = _read_json(visual_file)
-                visual_object = visual.get("visual", {})
-                position = visual.get("position", {})
-                if not isinstance(visual_object, dict) or not isinstance(position, dict):
-                    raise ValueError(f"Visual PBIR inválido em {visual_file}.")
-                visual_type = str(visual_object.get("visualType", "Visual"))
-                visuals.append(
-                    {
-                        "path": visual_file,
-                        "folder": visual_folder.name,
-                        "type": visual_type,
-                        "label": _visual_label(visual_object, visual_type),
-                        "kind": _visual_kind(visual_folder.name, visual_type),
-                        "position": position,
-                    }
-                )
-
-        pages.append(
-            {
-                "path": page_file,
-                "folder": page_folder,
-                "name": str(page.get("displayName", page_folder.name)),
-                "width": width,
-                "height": height,
-                "visuals": visuals,
-            }
+        visual_folders = (
+            sorted(path for path in visuals_dir.iterdir() if path.is_dir())
+            if visuals_dir.is_dir() else []
         )
+        for visual_folder in visual_folders:
+            visual_file = visual_folder / "visual.json"
+            if not visual_file.is_file():
+                visuals.append({
+                    "path": visual_file,
+                    "folder": visual_folder.name,
+                    "type": "semVisualJson",
+                    "label": visual_folder.name,
+                    "kind": "component",
+                    "position": {"x": 0, "y": 0, "width": 120, "height": 60},
+                    "parent_group": None,
+                    "is_hidden": False,
+                    "diagnostic": "Pasta de visual sem visual.json.",
+                    "document": None,
+                })
+                continue
+            try:
+                document = _read_json(visual_file)
+            except (OSError, ValueError) as error:
+                visuals.append({
+                    "path": visual_file,
+                    "folder": visual_folder.name,
+                    "type": "visualJsonIlegivel",
+                    "label": visual_folder.name,
+                    "kind": "component",
+                    "position": {"x": 0, "y": 0, "width": 120, "height": 60},
+                    "parent_group": None,
+                    "is_hidden": False,
+                    "diagnostic": f"visual.json ilegível: {error}",
+                    "document": None,
+                })
+                continue
+            visual_object = document.get("visual") or {}
+            group = document.get("visualGroup")
+            if isinstance(group, dict):
+                visual_type = "visualGroup"
+                label = str(group.get("displayName") or visual_folder.name)
+            else:
+                visual_type = str(visual_object.get("visualType") or "semTipo")
+                label = _visual_label(visual_object, visual_type)
+                # Texto/botão: o rótulo é o texto visível.
+                try:
+                    from objects_workbench import visual_text
+                    text = visual_text(document)
+                    if text:
+                        label = text
+                except Exception:
+                    pass
+            raw_position = document.get("position") or {}
+            position = {}
+            for field, default in (("x", 0), ("y", 0), ("width", 120), ("height", 60)):
+                value = raw_position.get(field, default)
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    value = default
+                position[field] = value
+            # Canvas não pode quebrar com objeto fora da página
+            # (filho de grupo pode ter posição relativa): limita a
+            # exibição, o documento original fica intacto.
+            position["width"] = max(1, min(position["width"], width))
+            position["height"] = max(1, min(position["height"], height))
+            position["x"] = max(0, min(position["x"], width - position["width"]))
+            position["y"] = max(0, min(position["y"], height - position["height"]))
+            for field in ("z", "tabOrder"):
+                if isinstance(raw_position.get(field), (int, float)):
+                    position[field] = raw_position[field]
+            visuals.append({
+                "path": visual_file,
+                "folder": visual_folder.name,
+                "type": visual_type,
+                "label": label,
+                "kind": _visual_kind(visual_folder.name, visual_type),
+                "position": position,
+                "parent_group": document.get("parentGroupName"),
+                "is_hidden": bool(document.get("isHidden")),
+                "diagnostic": None,
+                "document": document,
+            })
+
+        pages.append({
+            "path": page_file,
+            "folder": page_folder,
+            "name": str(page.get("displayName", page_folder.name)),
+            "width": width,
+            "height": height,
+            "display_option": page.get("displayOption"),
+            "visibility": page.get("visibility"),
+            "active": folder_name == active_page,
+            "diagnostics": diagnostics,
+            "visuals": visuals,
+        })
     if not pages:
-        raise ValueError(f"Não encontrei páginas com page.json em: {pages_root}")
+        raise FileNotFoundError(f"Não encontrei páginas em: {pages_root}")
     return pages
 
 
@@ -522,21 +617,24 @@ def project_summary(report_dir: Path) -> list[dict[str, Any]]:
             "id": page["folder"].name,
             "visual_count": len(page["visuals"]),
             "visual_types": sorted(
-                {
-                    visual["type"]
-                    for visual in page["visuals"]
-                    if visual["type"]
-                }
+                {visual["type"] for visual in page["visuals"] if visual["type"]}
             ),
+            "display_option": page.get("display_option"),
+            "visibility": page.get("visibility"),
+            "active": page.get("active", False),
+            "diagnostics": page.get("diagnostics", []),
             "visuals": [
                 {
                     "id": visual["folder"],
                     "label": visual["label"],
                     "category": visual["kind"],
                     "type": visual["type"],
+                    "parent_group": visual.get("parent_group"),
+                    "is_hidden": visual.get("is_hidden", False),
+                    "diagnostic": visual.get("diagnostic"),
                     "position": {
                         key: visual["position"].get(key)
-                        for key in ("x", "y", "width", "height")
+                        for key in ("x", "y", "width", "height", "z", "tabOrder")
                     },
                 }
                 for visual in page["visuals"]
@@ -1576,8 +1674,10 @@ def _apply_visual_formatting(
             key=lambda v: (v["position"].get("y", 0), v["position"].get("x", 0)),
         )
         for index, visual in enumerate(ordered):
+            if visual.get("document") is None or visual.get("type") == "visualGroup":
+                continue
             data = _read_json(visual["path"])
-            visual_obj = data.setdefault("visual", {})
+            visual_obj = data.get("visual")
             if not isinstance(visual_obj, dict):
                 continue
             # 60/30/10: contorno e título iguais em todos os quadros;

@@ -7,6 +7,22 @@ from typing import Any
 import streamlit as st
 
 from layout_canvas import layout_canvas
+from objects_workbench import (
+    CREATABLE,
+    apply_complete_document,
+    build_complete_document,
+    coverage,
+    create_bookmark,
+    create_object,
+    delete_bookmark,
+    delete_object,
+    duplicate_object,
+    edit_bookmark,
+    edit_object,
+    edit_page,
+    inventory,
+    parse_complete_document,
+)
 from layout_io import build_layout_document, parse_layout_document
 from layout_workbench import (
     CANVAS_HEIGHT,
@@ -54,6 +70,16 @@ _VISUAL_TYPE_LABELS = {
     "image": "Imagem",
     "shape": "Forma",
     "actionButton": "Botão",
+    "basicShape": "Forma",
+    "listSlicer": "Filtro",
+    "cardVisual": "Cartão KPI",
+    "clusteredBarChart": "Gráfico de barras",
+    "pageNavigator": "Índice de páginas",
+    "bookmarkNavigator": "Índice de bookmarks",
+    "visualGroup": "Grupo",
+    "semVisualJson": "Sem visual.json (diagnóstico)",
+    "visualJsonIlegivel": "visual.json ilegível",
+    "semTipo": "Sem tipo (diagnóstico)",
 }
 
 
@@ -1342,10 +1368,353 @@ with save_columns[3]:
         "Feche o Power BI Desktop antes de gravar para evitar conflitos."
     )
 
+
+# ------------------------------------------------------------------
+# Todos os objetos do BI: inventário completo, edição de qualquer
+# objeto, criar componente, bookmarks, página, tema e recursos.
+# Nada some silenciosamente: tipo desconhecido e pasta quebrada
+# aparecem na lista com diagnóstico.
+# ------------------------------------------------------------------
+st.divider()
+st.subheader("Todos os objetos do BI")
+try:
+    _inventory = inventory(report_dir)
+    _coverage = coverage(_inventory)
+except (OSError, ValueError) as error:
+    st.error(f"Não foi possível inventariar os objetos: {error}")
+    _inventory = None
+    _coverage = None
+
+if _inventory is not None:
+    _counts = _inventory["counts"]
+    _metric_cols = st.columns(5)
+    _metric_cols[0].metric("Páginas", _counts["pages"])
+    _metric_cols[1].metric("Objetos", _counts["objects"])
+    _metric_cols[2].metric("Editáveis", _coverage["objects_editable"])
+    _metric_cols[3].metric("Bookmarks", _counts["bookmarks"])
+    _metric_cols[4].metric("Recursos", _counts["resources"])
+    st.caption(
+        "Constam todos os objetos: páginas, visuais de qualquer tipo, "
+        "grupos e filhos, bookmarks, tema e recursos. "
+        f"Tipos nesta página/projeto: {', '.join(_coverage['types'])}. "
+        "Só leitura: " + "; ".join(_coverage["read_only"]) + "."
+    )
+    for _diag in _inventory["diagnostics"]:
+        st.warning(_diag)
+
+    _rows = []
+    for _page in _inventory["pages"]:
+        for _obj in _page["objects"]:
+            _pos = _obj.get("position") or {}
+            _rows.append({
+                "Página": _page["name"],
+                "Objeto": _obj["label"],
+                "Tipo": _visual_type_label(_obj["type"]),
+                "ID": _obj["id"],
+                "Grupo": _obj.get("parent_group") or "",
+                "Oculto": "sim" if _obj.get("is_hidden") else "",
+                "X": _pos.get("x"), "Y": _pos.get("y"),
+                "Largura": _pos.get("width"), "Altura": _pos.get("height"),
+                "Camada (z)": _pos.get("z"),
+                "Diagnóstico": _obj.get("diagnostic") or "",
+            })
+    st.dataframe(_rows, use_container_width=True, hide_index=True)
+
+    _page_objects = next(
+        (pg["objects"] for pg in _inventory["pages"] if pg["id"] == page_id), []
+    )
+    _obj_by_id = {obj["id"]: obj for obj in _page_objects}
+    _editable_ids = [obj["id"] for obj in _page_objects if obj.get("document")]
+    _groups = [obj["id"] for obj in _page_objects if obj["type"] == "visualGroup"]
+
+    def _backup_first() -> str:
+        if backup_enabled:
+            return f" Backup: {create_backup(report_dir)}"
+        return ""
+
+    if _editable_ids:
+        st.markdown("**Editar objeto** — qualquer objeto da página, não só gráfico")
+        _default_obj = selected_id if selected_id in _editable_ids else _editable_ids[0]
+        _edit_id = st.selectbox(
+            "Objeto para editar",
+            options=_editable_ids,
+            index=_editable_ids.index(_default_obj),
+            format_func=lambda value: (
+                f"{_obj_by_id[value]['label']} · "
+                f"{_visual_type_label(_obj_by_id[value]['type'])}"
+            ),
+            key=f"edit_object_{page_id}",
+        )
+        _obj = _obj_by_id[_edit_id]
+        _opos = _obj.get("position") or {}
+        _ecols = st.columns(4)
+        _new_x = _ecols[0].number_input("X (px)", value=float(_opos.get("x") or 0), key=f"eo_x_{_edit_id}")
+        _new_y = _ecols[1].number_input("Y (px)", value=float(_opos.get("y") or 0), key=f"eo_y_{_edit_id}")
+        _new_w = _ecols[2].number_input("Largura (px)", min_value=1.0, value=float(_opos.get("width") or 120), key=f"eo_w_{_edit_id}")
+        _new_h = _ecols[3].number_input("Altura (px)", min_value=1.0, value=float(_opos.get("height") or 60), key=f"eo_h_{_edit_id}")
+        _ecols2 = st.columns(4)
+        _new_z = _ecols2[0].number_input("Camada (z)", value=float(_opos.get("z") or 0), key=f"eo_z_{_edit_id}")
+        _new_tab = _ecols2[1].number_input("Ordem Tab", value=float(_opos.get("tabOrder") or 0), key=f"eo_tab_{_edit_id}")
+        _new_hidden = _ecols2[2].checkbox("Oculto ao abrir", value=bool(_obj.get("is_hidden")), key=f"eo_hidden_{_edit_id}")
+        _parent_options = [""] + [g for g in _groups if g != _edit_id]
+        _parent_value = _obj.get("parent_group") or ""
+        _new_parent = _ecols2[3].selectbox(
+            "Grupo pai", options=_parent_options,
+            index=_parent_options.index(_parent_value) if _parent_value in _parent_options else 0,
+            format_func=lambda value: value or "(sem grupo)",
+            key=f"eo_parent_{_edit_id}",
+        )
+        _ecols3 = st.columns(3)
+        _new_title = _ecols3[0].text_input("Título do quadro", value="", key=f"eo_title_{_edit_id}", help="Vazio mantém o título atual.")
+        _new_text = _ecols3[1].text_input("Texto (caixa de texto/botão/forma)", value=_obj.get("text") or "", key=f"eo_text_{_edit_id}")
+        _new_label = _ecols3[2].text_input("Nome do grupo", value=_obj["label"] if _obj["type"] == "visualGroup" else "", key=f"eo_label_{_edit_id}")
+        _ecols4 = st.columns(4)
+        def _hex(value, fallback):
+            return value if isinstance(value, str) and len(value) == 7 and value.startswith("#") else fallback
+        _new_bg = _ecols4[0].color_picker("Fundo do quadro", value=_hex(_obj.get("background"), "#151A2D"), key=f"eo_bg_{_edit_id}")
+        _new_border = _ecols4[1].color_picker("Contorno", value=_hex(_obj.get("border"), "#00F0FF"), key=f"eo_border_{_edit_id}")
+        _new_title_color = _ecols4[2].color_picker("Cor do título", value=_hex(_obj.get("title_color"), "#FFFFFF"), key=f"eo_tcolor_{_edit_id}")
+        _new_fill = _ecols4[3].color_picker("Preenchimento da forma", value="#151A2D", key=f"eo_fill_{_edit_id}")
+        _action = _obj.get("action") or {}
+        _ecols5 = st.columns(2)
+        _action_types = ["", "PageNavigation", "Bookmark", "Back", "WebUrl"]
+        _current_action = _action.get("type") if _action.get("type") in _action_types else ""
+        _new_action_type = _ecols5[0].selectbox(
+            "Ação ao clicar", options=_action_types,
+            index=_action_types.index(_current_action or ""),
+            format_func=lambda value: {
+                "": "(sem ação)", "PageNavigation": "Ir para página",
+                "Bookmark": "Aplicar bookmark", "Back": "Voltar",
+                "WebUrl": "Abrir endereço web",
+            }[value],
+            key=f"eo_action_{_edit_id}",
+        )
+        _targets = (
+            [pg["id"] for pg in _inventory["pages"]]
+            + [bm["id"] for bm in _inventory["bookmarks"]]
+        )
+        _current_target = (
+            _action.get("navigationSection") or _action.get("bookmark")
+            or _action.get("webUrl") or ""
+        )
+        _new_action_target = _ecols5[1].text_input(
+            "Destino da ação (ID da página/bookmark ou endereço)",
+            value=str(_current_target), key=f"eo_target_{_edit_id}",
+            help="IDs disponíveis: " + (", ".join(_targets) or "nenhum"),
+        )
+        _bcols = st.columns(3)
+        if _bcols[0].button("Salvar objeto", type="primary", key="save_object"):
+            try:
+                _msg = edit_object(report_dir, page_id, _edit_id, {
+                    "x": _new_x, "y": _new_y, "width": _new_w, "height": _new_h,
+                    "z": int(_new_z), "tabOrder": int(_new_tab),
+                    "is_hidden": _new_hidden,
+                    "parent_group": _new_parent,
+                    "title": _new_title or None,
+                    "text": _new_text if _obj["type"] in ("textbox", "actionButton", "basicShape", "shape") else None,
+                    "label": _new_label or None,
+                    "background": _new_bg, "border": _new_border,
+                    "title_color": _new_title_color, "fill": _new_fill,
+                    "action_type": _new_action_type,
+                    "action_target": _new_action_target,
+                })
+                st.success(_msg + _backup_first())
+                st.rerun()
+            except (OSError, ValueError) as error:
+                st.error(f"Não foi possível salvar o objeto: {error}")
+        if _bcols[1].button("Duplicar objeto", key="duplicate_object"):
+            try:
+                _new_id = duplicate_object(report_dir, page_id, _edit_id)
+                st.success(f"Objeto duplicado: {_new_id}." + _backup_first())
+                st.rerun()
+            except (OSError, ValueError) as error:
+                st.error(f"Não foi possível duplicar: {error}")
+        if _bcols[2].button("Excluir objeto", key="delete_object"):
+            try:
+                _msg = delete_object(report_dir, page_id, _edit_id)
+                st.success(_msg + _backup_first())
+                st.rerun()
+            except (OSError, ValueError) as error:
+                st.error(f"Não foi possível excluir: {error}")
+
+    st.markdown("**Criar componente** — clique na lista, ele nasce pronto e você junta")
+    _ccols = st.columns(3)
+    _create_kind = _ccols[0].selectbox(
+        "Componente", options=list(CREATABLE),
+        format_func=lambda value: CREATABLE[value], key="create_kind",
+    )
+    _create_text = _ccols[1].text_input("Texto/nome do componente", value="", key="create_text")
+    _image_resources = [
+        r["name"] for r in _inventory["resources"]
+        if r["name"].casefold().endswith((".png", ".jpg", ".jpeg", ".svg", ".gif"))
+    ]
+    _create_resource = _ccols[2].selectbox(
+        "Imagem (recurso existente)",
+        options=_image_resources or [""],
+        format_func=lambda value: value or "(nenhuma imagem registrada)",
+        key="create_resource",
+    )
+    if st.button("Criar componente nesta página", key="create_component"):
+        try:
+            _created = create_object(
+                report_dir, page_id, _create_kind,
+                text=_create_text, resource_name=_create_resource,
+            )
+            st.success(f"Componente criado: {_created}." + _backup_first())
+            st.rerun()
+        except (OSError, ValueError) as error:
+            st.error(f"Não foi possível criar o componente: {error}")
+
+    with st.expander("Bookmarks, página, tema e recursos"):
+        st.markdown("**Bookmarks**")
+        if _inventory["bookmarks"]:
+            for _bm in _inventory["bookmarks"]:
+                st.write(
+                    f"- **{_bm['label']}** (`{_bm['id']}`) · opções: "
+                    f"{_bm.get('options') or {}}"
+                    + (f" · ⚠️ {_bm['diagnostic']}" if _bm.get("diagnostic") else "")
+                )
+            _bm_ids = [bm["id"] for bm in _inventory["bookmarks"] if bm.get("document")]
+            if _bm_ids:
+                _bm_by_id = {bm["id"]: bm for bm in _inventory["bookmarks"]}
+                _edit_bm = st.selectbox("Bookmark para editar", options=_bm_ids,
+                    format_func=lambda value: _bm_by_id[value]["label"], key="edit_bookmark_id")
+                _bm_label = st.text_input("Nome do bookmark",
+                    value=_bm_by_id[_edit_bm]["label"], key=f"bm_label_{_edit_bm}")
+                _bm_options = _bm_by_id[_edit_bm].get("options") or {}
+                _bm_data_off = st.checkbox("Dados desligados (não reseta filtro)",
+                    value=bool(_bm_options.get("suppressData")), key=f"bm_data_{_edit_bm}")
+                _bm_cols = st.columns(2)
+                if _bm_cols[0].button("Salvar bookmark", key="save_bookmark"):
+                    try:
+                        _msg = edit_bookmark(report_dir, _edit_bm, {
+                            "label": _bm_label, "suppressData": _bm_data_off,
+                        })
+                        st.success(_msg + _backup_first()); st.rerun()
+                    except (OSError, ValueError) as error:
+                        st.error(str(error))
+                if _bm_cols[1].button("Excluir bookmark", key="delete_bookmark"):
+                    try:
+                        _msg = delete_bookmark(report_dir, _edit_bm)
+                        st.success(_msg + _backup_first()); st.rerun()
+                    except (OSError, ValueError) as error:
+                        st.error(str(error))
+        else:
+            st.caption("Nenhum bookmark neste relatório ainda.")
+        _new_bm_name = st.text_input("Nome do bookmark novo (captura mostrar/esconder desta página)",
+            value="", key="new_bookmark_name")
+        if st.button("Criar bookmark desta página", key="create_bookmark"):
+            try:
+                _created_bm = create_bookmark(report_dir, page_id, _new_bm_name)
+                st.success(f"Bookmark criado: {_created_bm}." + _backup_first())
+                st.rerun()
+            except (OSError, ValueError) as error:
+                st.error(str(error))
+
+        st.markdown("**Página**")
+        _pcols = st.columns(4)
+        _page_name = _pcols[0].text_input("Nome da página", value=page["name"], key=f"page_name_{page_id}")
+        _page_w = _pcols[1].number_input("Largura", min_value=100, value=int(page_width), key=f"page_w_{page_id}")
+        _page_h = _pcols[2].number_input("Altura", min_value=100, value=int(page_height), key=f"page_h_{page_id}")
+        _page_bg = _pcols[3].color_picker("Fundo da página (cor)", value="#090B14", key=f"page_bg_{page_id}")
+        _pcols2 = st.columns(3)
+        _display_options = ["FitToPage", "FitToWidth", "ActualSize"]
+        _page_display = _pcols2[0].selectbox("Exibição", options=_display_options,
+            index=_display_options.index(page.get("display_option"))
+            if page.get("display_option") in _display_options else 0,
+            key=f"page_display_{page_id}")
+        _page_order = _pcols2[1].number_input("Ordem (0 = primeira)", min_value=0,
+            value=int(next((pg["order"] for pg in _inventory["pages"] if pg["id"] == page_id), 0)),
+            key=f"page_order_{page_id}")
+        _page_hidden = _pcols2[2].checkbox("Página oculta",
+            value=page.get("visibility") == "Hidden", key=f"page_hidden_{page_id}")
+        if st.button("Salvar página", key="save_page"):
+            try:
+                _msg = edit_page(report_dir, page_id, {
+                    "name": _page_name, "width": int(_page_w), "height": int(_page_h),
+                    "display_option": _page_display,
+                    "visibility": "Hidden" if _page_hidden else "",
+                    "background_color": _page_bg,
+                    "order": int(_page_order),
+                })
+                st.success(_msg + _backup_first()); st.rerun()
+            except (OSError, ValueError) as error:
+                st.error(str(error))
+
+        st.markdown("**Tema e recursos registrados**")
+        _theme = _inventory.get("theme")
+        st.write(
+            f"Tema: **{_theme['name']}** (`{_theme['path']}`)"
+            if _theme else "Tema: nenhum tema customizado registrado."
+        )
+        for _resource in _inventory["resources"]:
+            st.write(
+                f"- `{_resource['path']}` · {_resource['size']} bytes · "
+                + (f"registrado ({_resource.get('type') or 'recurso'})"
+                   if _resource["registered"] else "⚠️ sem registro em report.json")
+            )
+        st.caption(
+            "Imagem/fundo binário fica no projeto; a exportação completa "
+            "referencia o recurso, não embute o binário no JSON."
+        )
+
 st.subheader("Levar e trazer o layout em JSON")
 st.caption(
-    "O JSON inclui todas as páginas e os rascunhos atuais. A importação não grava "
-    "no projeto; use um dos botões de salvamento para aplicar as posições."
+    "Exportação completa (v2): constam TODOS os objetos — páginas, visuais de "
+    "qualquer tipo, grupos e filhos, bookmarks, tema e recursos (binário só "
+    "referenciado). A v1 antiga, só de posições, continua importável como rascunho."
+)
+try:
+    _complete_document = build_complete_document(report_dir, drafts_by_page)
+    _complete_json = json.dumps(
+        _complete_document, ensure_ascii=False, indent=2
+    ).encode("utf-8")
+except (OSError, ValueError) as _complete_error:
+    _complete_json = None
+    st.error(f"Não foi possível montar a exportação completa: {_complete_error}")
+_complete_cols = st.columns([1, 1.5, 1])
+with _complete_cols[0]:
+    st.download_button(
+        "Exportar TODOS os objetos (JSON v2)",
+        data=_complete_json or b"{}",
+        file_name=f"{report_dir.name}_completo.json",
+        mime="application/json",
+        key="download_complete_json",
+        disabled=_complete_json is None,
+        on_click="ignore",
+        help="Todos os objetos do BI, com formatação, ação, grupo, bookmark, tema e recursos.",
+    )
+with _complete_cols[1]:
+    _complete_upload = st.file_uploader(
+        "Exportação completa (.json v2)",
+        type=["json"],
+        key="complete_json_upload",
+        max_upload_size=50,
+        help="Importar grava nos arquivos PBIR (com backup). Objeto removido da lista é excluído.",
+    )
+with _complete_cols[2]:
+    if st.button(
+        "Importar completa e gravar",
+        key="import_complete_json",
+        disabled=_complete_upload is None,
+    ):
+        try:
+            _document = parse_complete_document(_complete_upload.getvalue())
+            _backup_note = ""
+            if backup_enabled:
+                _backup_note = f" Backup: {create_backup(report_dir)}"
+            _result = apply_complete_document(report_dir, _document)
+            st.success(
+                f"Exportação completa gravada: {_result['written']}."
+                + _backup_note
+            )
+            for _note in _result["notes"]:
+                st.caption(_note)
+            st.rerun()
+        except (OSError, ValueError) as error:
+            st.error(f"Não foi possível importar a exportação completa: {error}")
+st.caption(
+    "Abaixo, o layout v1 só de posições, para compatibilidade com o JSON que você já usa."
 )
 transfer_columns = st.columns([1, 1.5, 1])
 layout_document = build_layout_document(
