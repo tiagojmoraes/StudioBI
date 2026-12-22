@@ -218,16 +218,37 @@ def _show_diagnostic(text: Any) -> None:
 
 
 def _tab_intro(step: str, title: str, what: str, next_step: str, real: str) -> None:
-    st.markdown(
-        '<div class="studio-intro">'
-        f'<div class="studio-intro-step">{_esc(step)}</div>'
-        f'<div class="studio-intro-title">{_esc(title)}</div>'
-        f'<p>{_esc(what)}</p>'
-        f'<p><strong>Próximo passo:</strong> {_esc(next_step)}</p>'
-        f'<p class="studio-intro-real">{_esc(real)}</p>'
-        '</div>',
-        unsafe_allow_html=True,
-    )
+    """Uma frase por aba; o resto fica recolhido em Saiba mais."""
+    st.caption(what)
+    with st.expander("Saiba mais"):
+        st.caption(f"Próximo passo: {next_step}")
+        st.caption(real)
+
+
+_LAST_PROJECT_FILE = Path(__file__).with_name(".studiobi-ultimo-projeto.txt")
+
+
+def _initial_pbip() -> str:
+    """Reabre no último projeto usado, sem a pessoa procurar de novo."""
+    try:
+        remembered = _LAST_PROJECT_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        remembered = ""
+    if remembered and Path(remembered).is_file():
+        return remembered
+    return str(default_pbip_path())
+
+
+def _remember_pbip(path: str) -> None:
+    try:
+        if _LAST_PROJECT_FILE.read_text(encoding="utf-8").strip() == path:
+            return
+    except OSError:
+        pass
+    try:
+        _LAST_PROJECT_FILE.write_text(path, encoding="utf-8")
+    except OSError:
+        pass
 
 
 _COMPONENT_HELP = {
@@ -300,8 +321,7 @@ def _component_preview_html(kind: str, text: str, image_html: str = "") -> str:
         f'<span style="color:#52607F">— {_esc(description)}</span>'
         '<div style="display:flex;align-items:center;justify-content:center;min-height:150px;padding:12px">'
         f'{body}</div>'
-        '<small style="color:#52607F">Prévia de exemplo. Ao criar, ele nasce na sua página '
-        'e você arrasta para onde quiser.</small></div>'
+        '<small style="color:#52607F">Prévia de exemplo.</small></div>'
     )
 
 
@@ -810,14 +830,10 @@ margin-top:22px">DEPARTAMENTOS</div>
 </div>"""
     return f"""
     <div style="background:{p['color']};border:{outline};border-radius:18px;
-      padding:1.05rem 1.1rem 1rem;min-height:356px;box-sizing:border-box;
+      padding:1.05rem 1.1rem 1rem;min-height:300px;box-sizing:border-box;
       font-family:{_font_stack('Segoe UI')}">
-      <div style="color:{i['color']};font-size:.68rem;font-weight:800;
-        letter-spacing:.22em">CONCEITO · 60 30 10</div>
       <div style="color:{c['foreground']};font-family:{title_font};
         font-size:1.85rem;line-height:1.12;margin:.3rem 0 .25rem">{_esc(c['label'])}</div>
-      <div style="color:{c['muted']};font-size:.82rem;line-height:1.35;
-        min-height:2.2rem">{_esc(c['tagline'])}</div>
       <div style="display:flex;height:10px;border-radius:999px;overflow:hidden;
         margin:.65rem 0 .6rem">
         <span style="width:60%;background:{p['color']};box-shadow:inset 0 0 0 1px rgba(128,128,128,.4)"></span>
@@ -1479,7 +1495,7 @@ st.markdown(
           radial-gradient(circle at 92% 0%, rgba(0,245,255,.16), transparent 30rem),
           linear-gradient(160deg, #090B14 0%, #0D1020 55%, #120A24 100%);
       }
-      .block-container { padding-top: 2.2rem; padding-bottom: 3rem; max-width: 1500px; }
+      .block-container { padding-top: 3.4rem; padding-bottom: 3rem; max-width: 1500px; }
       [data-testid="stSidebar"] {
         background: linear-gradient(180deg, #10142A 0%, #0B0E1D 100%);
         border-right: 1px solid rgba(0,245,255,.35);
@@ -1511,7 +1527,7 @@ st.markdown(
         letter-spacing: .22em; text-transform: uppercase;
       }
       .studio-hero h1 {
-        margin: .1rem 0 .25rem; font-size: 2.6rem; line-height: 1.05;
+        margin: .1rem 0 .15rem; font-size: 1.9rem; line-height: 1.05;
         background: linear-gradient(90deg, #F4F7FF 20%, #00F5FF 62%, #FF2BD6 100%);
         -webkit-background-clip: text; background-clip: text; color: transparent;
       }
@@ -1562,35 +1578,32 @@ st.markdown(
 
     </style>
     <div class="studio-hero">
-      <div class="kicker">Seu relatório bonito, sem brigar com o Power BI</div>
       <h1>Layout BI Studio</h1>
-      <p>Arruma a página, escolhe uma cara pronta e salva.
-      Nada muda no seu projeto antes de você clicar em salvar.</p>
+      <p>Arruma, escolhe a cara e salva. Nada muda antes de salvar.</p>
     </div>
     """,
     unsafe_allow_html=True,
 )
 
 with st.sidebar:
-    st.header("1 · Abra seu relatório")
-    default_pbip = default_pbip_path()
+    st.header("Seu relatório")
     if "pbip_path" not in st.session_state:
-        st.session_state["pbip_path"] = str(default_pbip)
-    st.text_input("Arquivo do projeto", key="pbip_path", help="É o arquivo que termina em .pbip, o mesmo que você abre no Power BI Desktop.")
+        st.session_state["pbip_path"] = _initial_pbip()
+    st.text_input("Arquivo do projeto (.pbip)", key="pbip_path", help="É o mesmo arquivo que você abre no Power BI Desktop. A ferramenta lembra o último usado.")
     st.button(
-        "Procurar o arquivo...",
+        "Procurar outro...",
         on_click=lambda: st.session_state.update(
             {"pbip_path": choose_pbip_file() or st.session_state["pbip_path"]}
         ),
     )
-    backup_enabled = st.checkbox("Guardar cópia de segurança antes de gravar", value=True, help="Recomendado: se algo sair errado, dá para voltar.")
-    st.caption("Você pode mexer sem medo: fica em rascunho até clicar em salvar.")
+    backup_enabled = st.checkbox("Cópia de segurança ao salvar", value=True, help="Recomendado: se algo sair errado, dá para voltar.")
 
 try:
     report_dir = resolve_pbip_report(st.session_state["pbip_path"])
     pages = project_summary(report_dir)
+    _remember_pbip(st.session_state["pbip_path"])
 except (OSError, ValueError, json.JSONDecodeError) as error:
-    _show_problem("Não deu para abrir esse projeto", error, "Confira se escolheu o arquivo certo e se a pasta do projeto está completa. Depois tente de novo.")
+    _show_problem("Não deu para abrir esse projeto", error, "Use Procurar outro… e escolha o arquivo .pbip do projeto.")
     st.stop()
 
 page_by_id = {page["id"]: page for page in pages}
@@ -1598,8 +1611,9 @@ page_ids = list(page_by_id)
 with st.sidebar:
     st.divider()
     page_id = st.selectbox(
-        "Página que você quer arrumar",
+        "Página",
         options=page_ids,
+        key=f"page_choice_{hashlib.sha256(str(report_dir).encode()).hexdigest()[:10]}",
         format_func=lambda value: (
             f"{page_by_id[value]['name']} · {page_by_id[value]['visual_count']} quadros"
         ),
@@ -1675,11 +1689,11 @@ _flow_components_done = bool(
 )
 _flow_saved_done = bool(st.session_state.get("flow_saved_any"))
 _flow_steps = [
-    ("1 · Abrir o relatório", True, "Projeto aberto e página escolhida."),
-    ("2 · Arrumar a página", _flow_layout_done, "Arraste os quadros para o lugar certo."),
-    ("3 · Escolher a cara", _flow_concept_done, "Clique numa cara pronta e veja a prévia."),
-    ("4 · Botões e peças prontas", _flow_components_done, "Abas Peças prontas e Botões, se quiser."),
-    ("5 · Salvar e conferir", _flow_saved_done, "Salve e reabra no Power BI Desktop."),
+    ("1 · Abrir", True, ""),
+    ("2 · Arrumar a página", _flow_layout_done, ""),
+    ("3 · Escolher a cara", _flow_concept_done, ""),
+    ("4 · Peças e botões (opcional)", _flow_components_done, ""),
+    ("5 · Salvar e conferir", _flow_saved_done, ""),
 ]
 _flow_now = next((i for i, step in enumerate(_flow_steps) if not step[1]), len(_flow_steps) - 1)
 with st.sidebar:
@@ -1690,17 +1704,13 @@ with st.sidebar:
         _cls = "done" if _done else ("now" if _i == _flow_now else "")
         _mark = "✓ " if _done else ("→ " if _i == _flow_now else "")
         _flow_html.append(
-            f'<div class="{_cls}">{_mark}<strong>{_esc(_label)}</strong><br>'
-            f'<small>{_esc(_hint)}</small></div>'
+            f'<div class="{_cls}">{_mark}{_esc(_label)}</div>'
         )
     st.markdown(
         '<div class="studio-flow">' + "".join(_flow_html) + "</div>",
         unsafe_allow_html=True,
     )
-    st.caption(
-        "Não precisa fazer tudo: arrumar a página e escolher a cara já resolve. "
-        "Botões e peças prontas são opcionais."
-    )
+    st.caption("Não precisa fazer tudo.")
 
 
 tab_layout, tab_conceitos, tab_objetos, tab_interacoes, tab_json = st.tabs(
@@ -1712,7 +1722,7 @@ with tab_layout:
     _tab_intro(
         "Passo 2",
         "Arrumar a página",
-        "Arraste cada quadro para o lugar certo. Mudou arrumação, fundo ou cor, a prévia responde na hora.",
+        "Arraste os quadros para o lugar certo e clique em Salvar.",
         "quando estiver do seu gosto, clique em Salvar esta página, no fim da tela.",
         "Os títulos, lugares e tamanhos são os da sua página de verdade. "
         "Os números dentro dos quadros são de exemplo: o valor real só aparece no Power BI.",
@@ -1736,7 +1746,7 @@ with tab_layout:
         visuals[0]["id"] if visuals else None,
         baseline,
     )
-    toolbar = st.columns([1.1, 1.1, 1, 1])
+    toolbar = st.columns(3)
     with toolbar[0]:
         layout_choice = st.selectbox(
             "Jeito de organizar",
@@ -1766,17 +1776,12 @@ with tab_layout:
             on_change=_sync_palette_accent,
             help="Recolore a prévia na hora. Para gravar a cara inteira, use a aba Escolher a cara.",
         )
-    with toolbar[3]:
-        st.metric("Tamanho da página", f"{page_width} × {page_height}", help="É o tamanho que a página já tem no Power BI.")
-
     _swatches = "".join(
         f'<span style="background:{color}"></span>'
         for color in PALETTES[palette_choice]["colors"]
     )
     st.markdown(
-        f'<div class="studio-swatches">{_swatches}'
-        f'<small>{PALETTES[palette_choice]["label"]} · '
-        f'{len(visuals)} quadro(s) nesta página · {len(pages)} página(s) no projeto</small></div>',
+        f'<div class="studio-swatches">{_swatches}</div>',
         unsafe_allow_html=True,
     )
 
@@ -1842,9 +1847,7 @@ with tab_layout:
             help="Volta posições e configurações ao estado em que a página foi aberta (ou ao último salvar).",
         )
     with actions[2]:
-        st.caption(
-            "Arraste para mover. Para mudar o tamanho, puxe o cantinho do quadro."
-        )
+        st.caption("Arraste para mover; puxe o canto para mudar o tamanho.")
 
     action_error = st.session_state.pop("studio_action_error", None)
     if action_error:
@@ -1967,19 +1970,16 @@ with tab_layout:
             )
 
     if selected_id in visual_by_id:
-        st.subheader("Quadro escolhido")
+        st.markdown("**Quadro escolhido**")
         _selected = visual_by_id[selected_id]
         _pos = draft_positions[selected_id]
         st.markdown(
             f'<div class="studio-selected"><strong>{_selected["label"]}</strong> · '
             f'{_visual_type_label(_selected["type"])}<br>'
-            f'<small>Posição X {int(_pos["x"])} · Y {int(_pos["y"])} · '
-            f'{int(_pos["width"])} × {int(_pos["height"])} px · '
-            f'{len(selected_ids)} escolhido(s)</small></div>',
-            unsafe_allow_html=True,
+            f'<small>{int(_pos["width"])} × {int(_pos["height"])}</small></div>',             unsafe_allow_html=True,
         )
         st.selectbox(
-            "Trocar o quadro escolhido",
+            "Outro quadro",
             options=[visual["id"] for visual in visuals],
             format_func=lambda value: (
                 f"{visual_by_id[value]['label']} · {_visual_type_label(visual_by_id[value]['type'])}"
@@ -2037,59 +2037,21 @@ with tab_layout:
         )
     }
     st.divider()
-    save_columns = st.columns([1, 1.4, 1.6])
-    with save_columns[0]:
+    _save_cols = st.columns([1, 2])
+    with _save_cols[0]:
         if st.button(
-            "Salvar esta página",
+            "Salvar",
             type="primary",
-            disabled=not changed_positions,
-            help="Grava o lugar e o tamanho dos quadros desta página no seu projeto.",
-        ):
-            try:
-                if backup_enabled:
-                    backup_path = create_backup(report_dir)
-                else:
-                    backup_path = None
-                updated_count = save_page_visual_positions(
-                    report_dir,
-                    page_id,
-                    changed_positions,
-                )
-            except (OSError, ValueError) as error:
-                _show_problem("Não deu para salvar as posições", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
-            else:
-                st.session_state[f"{canvas_key}_baseline_signature"] = _signature(
-                    draft_positions
-                )
-                _update_config_baseline(canvas_key)
-                st.session_state["flow_layout_saved"] = True
-                st.session_state["flow_saved_any"] = True
-                if backup_path:
-                    _show_success(
-                        f"Pronto: {updated_count} quadro(s) salvo(s) nesta página. Reabra no Power BI Desktop para conferir. Backup: {backup_path}"
-                    )
-                else:
-                    _show_success(f"Pronto: {updated_count} quadro(s) salvo(s) nesta página. Reabra no Power BI Desktop para conferir.")
-                st.rerun()
-
-    with save_columns[1]:
-        if st.button(
-            "Salvar todas as páginas mexidas",
-            key="save_all_positions",
             disabled=not changed_positions_by_page,
-            help="Grava todas as páginas que você mexeu, com uma cópia de segurança só.",
+            help="Grava o lugar e o tamanho dos quadros de todas as páginas mexidas, com uma cópia de segurança só.",
         ):
             try:
-                if backup_enabled:
-                    backup_path = create_backup(report_dir)
-                else:
-                    backup_path = None
+                backup_path = create_backup(report_dir) if backup_enabled else None
                 updated_by_page = save_pages_visual_positions(
-                    report_dir,
-                    changed_positions_by_page,
+                    report_dir, changed_positions_by_page,
                 )
             except (OSError, ValueError) as error:
-                _show_problem("Não deu para salvar todas as páginas", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
+                _show_problem("Não deu para salvar", error, "Feche o Power BI Desktop e tente de novo.")
             else:
                 for saved_page_id in updated_by_page:
                     saved_canvas_key = _canvas_key_for_page(report_dir, saved_page_id)
@@ -2100,31 +2062,20 @@ with tab_layout:
                 st.session_state["flow_layout_saved"] = True
                 st.session_state["flow_saved_any"] = True
                 updated_count = sum(updated_by_page.values())
-                if backup_path:
-                    _show_success(
-                        f"Pronto: {updated_count} quadro(s) salvo(s) em "
-                        f"{len(updated_by_page)} página(s). Backup: {backup_path}"
-                    )
-                else:
-                    _show_success(
-                        f"Pronto: {updated_count} quadro(s) salvo(s) em "
-                        f"{len(updated_by_page)} página(s). Reabra no Power BI Desktop para conferir."
-                    )
+                _show_success(
+                    f"Salvo: {updated_count} quadro(s). Reabra no Power BI para conferir."
+                    + (f" Backup: {backup_path}" if backup_path else "")
+                )
                 st.rerun()
-
-    with save_columns[2]:
-        st.caption(
-            "Antes de salvar, feche o Power BI Desktop. Depois de salvar, "
-            "reabra o projeto lá para conferir com os números de verdade."
-        )
-
+    with _save_cols[1]:
+        st.caption("Feche o Power BI antes de salvar; reabra depois para conferir.")
 
 
 with tab_conceitos:
     _tab_intro(
         "Passo 3",
         "Escolher a cara do relatório",
-        "Cada cara já vem pronta: fundo, cartão, gráfico, título e letra combinando. Você não precisa escolher cor nenhuma.",
+        "Escolha uma cara pronta, veja a prévia e aplique.",
         "clique em Ver prévia, confira na sua página e depois em Aplicar esta cara.",
         "A prévia usa os quadros e títulos da sua página de verdade. "
         "Os números são de exemplo, só para ver a cara.",
@@ -2192,45 +2143,35 @@ with tab_conceitos:
                 ),
             )
         with _apply_columns[1]:
-            st.caption(
-                "Aplicar grava no projeto. Feche o Power BI Desktop antes, "
-                "aplique aqui e reabra lá para conferir. A letra da prévia é "
-                "aproximada; no relatório vai uma letra que o Power BI já tem."
-            )
+            st.caption("Feche o Power BI antes de aplicar; reabra depois para conferir.")
 
 
-    st.divider()
-    st.subheader("Outro jeito: usar as cores que você escolheu na página")
-    st.caption(
-        "Só use se você mexeu nas cores e no fundo na aba Arrumar a página "
-        "e quer gravar exatamente aquilo. Se escolheu uma cara pronta acima, "
-        "não precisa disto."
-    )
-    if st.button(
-        "Gravar as cores que escolhi",
-        disabled=not report_title.strip(),
-        help="Grava fundo e cores escolhidos por você. Não mexe no lugar dos quadros.",
-    ):
-        try:
-            if backup_enabled:
-                backup_path = create_backup(report_dir)
+    with st.expander("Usar as cores que escolhi na página (opcional)"):
+        if st.button(
+            "Gravar as cores que escolhi",
+            disabled=not report_title.strip(),
+            help="Grava fundo e cores escolhidos por você. Não mexe no lugar dos quadros.",
+        ):
+            try:
+                if backup_enabled:
+                    backup_path = create_backup(report_dir)
+                else:
+                    backup_path = None
+                message = apply_appearance(
+                    report_dir,
+                    palette_choice,
+                    pattern_choice,
+                    accent_color,
+                    report_title,
+                )
+            except (OSError, ValueError) as error:
+                _show_problem("Não deu para aplicar a aparência", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
             else:
-                backup_path = None
-            message = apply_appearance(
-                report_dir,
-                palette_choice,
-                pattern_choice,
-                accent_color,
-                report_title,
-            )
-        except (OSError, ValueError) as error:
-            _show_problem("Não deu para aplicar a aparência", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
-        else:
-            if backup_path:
-                _show_success(f"{message} Backup: {backup_path}")
-            else:
-                _show_success(message)
-            st.rerun()
+                if backup_path:
+                    _show_success(f"{message} Backup: {backup_path}")
+                else:
+                    _show_success(message)
+                st.rerun()
 
 
 with tab_objetos:
@@ -2243,7 +2184,7 @@ with tab_objetos:
     _tab_intro(
         "Passo 4 · opcional",
         "Peças prontas e tudo que tem na página",
-        "Aqui você vê tudo que existe no relatório, muda qualquer peça e cria peças novas clicando numa lista: menu, botão, título, cartão, desenho.",
+        "Renomeie, mude ou crie peças — uma coisa de cada vez, nas abas abaixo.",
         "escolha uma peça na lista, veja a prévia e clique em Criar nesta página.",
         "A lista é do seu projeto de verdade. Nas prévias, número e foto são de exemplo.",
     )
@@ -2256,1037 +2197,974 @@ with tab_objetos:
         _coverage = None
 
     if _inventory is not None:
-        _counts = _inventory["counts"]
-        _metric_cols = st.columns(5)
-        _metric_cols[0].metric("Páginas", _counts["pages"])
-        _metric_cols[1].metric("Peças no relatório", _counts["objects"])
-        _metric_cols[2].metric("Você pode editar", _coverage["objects_editable"])
-        _metric_cols[3].metric("Mostrar/esconder", _counts["bookmarks"], help="Botões que mostram e escondem partes da página.")
-        _metric_cols[4].metric("Imagens e fundos", _counts["resources"])
-        with st.expander("Detalhes: o que entra na cópia completa e o que não dá para mudar aqui"):
-            st.caption(
-                "Na cópia completa entra tudo: páginas, gráficos de qualquer "
-                "tipo, grupos, botões de mostrar/esconder, cores e imagens — "
-                "a imagem vai dentro do arquivo da cópia."
-            )
-            st.caption(
-                "Tipos de quadro que existem no seu projeto hoje: "
-                f"{', '.join(_visual_type_label(t) for t in _coverage['types'])}. "
-                "Isso não é limite: a cópia leva qualquer gráfico que existir — "
-                "rosca, linha, mapa, tabela, funil, medidor e os outros."
-            )
-            st.caption("Não dá para mudar aqui: o número e o campo de cada gráfico (isso é do modelo de dados) e quadro incompleto. O resto você edita.")
-        for _diag in _inventory["diagnostics"]:
-            _show_diagnostic(_diag)
-
-        _rows = []
-        _detail_rows = []
-        for _page in _inventory["pages"]:
-            for _obj in _page["objects"]:
-                _pos = _obj.get("position") or {}
-                _rows.append({
-                    "Página": _page["name"],
-                    "Peça": _obj.get("name") or _obj["label"],
-                    "O que é": _visual_type_label(_obj["type"]),
-                    "Começa escondida": "sim" if _obj.get("is_hidden") else "não",
-                    "Dá para editar": "sim" if _obj.get("document") else "não — veja o aviso acima",
-                })
-                _detail_rows.append({
-                    "Página": _page["name"],
-                    "Peça": _obj.get("name") or _obj["label"],
-                    "Tipo": _obj["type"],
-                    "Código interno": _obj["id"],
-                    "Grupo": _obj.get("parent_group") or "",
-                    "Distância da esquerda": _pos.get("x"),
-                    "Distância do topo": _pos.get("y"),
-                    "Largura": _pos.get("width"), "Altura": _pos.get("height"),
-                    "Quem fica na frente": _pos.get("z"),
-                    "Aviso": _obj.get("diagnostic") or "",
-                })
-        st.markdown("**Tudo que tem no relatório**")
-        st.dataframe(_rows, use_container_width=True, hide_index=True)
-        with st.expander("Detalhes técnicos da lista (código interno e medidas)"):
-            st.dataframe(_detail_rows, use_container_width=True, hide_index=True)
-
-        # --------------------------------------------------------------
-        # Renomear olhando tudo: lista corrida de páginas, peças e
-        # botões de mostrar/esconder; clicou, edita ao lado com
-        # prévia; também dá para editar direto na linha e trocar
-        # texto em lote vendo antes/depois. Só o nome visível muda.
-        # --------------------------------------------------------------
-        st.markdown("**Renomear olhando tudo** — sem entrar peça por peça no Power BI")
-        st.caption(
-            "Clique num elemento da lista e mude o nome dele ao lado, vendo a prévia. "
-            "Ou edite direto nas linhas da lista, vários de uma vez. "
-            "Só muda o nome que a pessoa vê: o código interno não muda, "
-            "então botão, interação e ligação continuam funcionando."
+        (_sub_renomear, _sub_mudar, _sub_criar, _sub_svg, _sub_tudo) = st.tabs(
+            ["Renomear", "Mudar uma peça", "Criar peça", "Desenho (SVG)", "Tudo que tem"]
         )
-        _rename_flash = st.session_state.pop("rename_flash", None)
-        if _rename_flash:
-            _show_success(_rename_flash)
-        try:
-            _rename_all = rename_entries(report_dir)
-        except (OSError, ValueError) as error:
-            _show_problem("Não deu para montar a lista de nomes", error, "Confira se o projeto está completo e tente de novo.")
-            _rename_all = []
-
-        def _rename_kind_label(entry):
-            if entry["kind"] == "page":
-                return "Página"
-            if entry["kind"] == "bookmark":
-                return "Botão de mostrar/esconder"
-            return _visual_type_label(entry["type"])
-
-        def _rename_where(entry):
-            if entry["kind"] == "page":
-                return "Aba da página"
-            if entry["page_name"]:
-                return entry["page_name"]
-            return "Relatório inteiro"
-
-        def _rename_save(changes, done_message):
-            try:
-                _backup = (
-                    f" Backup: {create_backup(report_dir)}"
-                    if backup_enabled else ""
-                )
-                _result = rename_many(report_dir, changes)
-            except (OSError, ValueError) as error:
-                _show_problem(
-                    "Não deu para renomear", error,
-                    "Confira o nome e tente de novo. Nada foi gravado.",
-                )
-                return
-            if _result["count"]:
-                st.session_state["rename_flash"] = (
-                    done_message.format(count=_result["count"]) + _backup
-                )
-                st.session_state["flow_saved_any"] = True
-            else:
-                st.session_state["rename_flash"] = "Nenhum nome mudou."
-            st.rerun()
-
-        if _rename_all:
-            _filter_cols = st.columns([1.4, 1, 1])
-            _rename_search = _filter_cols[0].text_input(
-                "Buscar pelo nome", value="", key="rename_search",
-                placeholder="Ex.: Mercadoria, OTD, Filial…",
-            )
-            _type_values = ["all", "page", "bookmark"] + sorted({
-                entry["type"] for entry in _rename_all if entry["kind"] == "object"
-            })
-            _rename_type = _filter_cols[1].selectbox(
-                "Mostrar só", options=_type_values, key="rename_type",
-                format_func=lambda value: {
-                    "all": "Tudo", "page": "Páginas",
-                    "bookmark": "Botões de mostrar/esconder",
-                }.get(value, _visual_type_label(value)),
-            )
-            _page_values = ["all"] + [pg["id"] for pg in _inventory["pages"]]
-            _page_labels = {pg["id"]: pg["name"] for pg in _inventory["pages"]}
-            _rename_page = _filter_cols[2].selectbox(
-                "Na página", options=_page_values, key="rename_page",
-                format_func=lambda value: (
-                    "Todas as páginas" if value == "all"
-                    else _page_labels.get(value, value)
-                ),
-            )
-            _needle = _rename_search.strip().casefold()
-            _rename_filtered = [
-                entry for entry in _rename_all
-                if (_rename_type == "all" or entry["kind"] == _rename_type
-                    or entry["type"] == _rename_type)
-                and (_rename_page == "all" or entry["page_id"] == _rename_page)
-                and (not _needle or _needle in entry["name"].casefold()
-                     or _needle in _rename_where(entry).casefold())
-            ]
+        with _sub_tudo:
+            _counts = _inventory["counts"]
             st.caption(
-                f"{len(_rename_filtered)} de {len(_rename_all)} elementos na lista. "
-                "A lista inteira continua aqui: busque ou filtre só para achar mais rápido."
+                f"{_counts['pages']} página(s) · {_counts['objects']} peça(s) · "
+                f"{_counts['bookmarks']} botão(ões) de mostrar/esconder · "
+                f"{_counts['resources']} imagem(ns)/fundo(s)"
             )
-            _filter_sig = hashlib.sha256(
-                json.dumps(
-                    [(e["key"], e["name"]) for e in _rename_filtered],
-                    ensure_ascii=False,
-                ).encode("utf-8")
-            ).hexdigest()[:12]
-            _rename_cols = st.columns([1.55, 1])
-            _picked_index = 0
-            with _rename_cols[0]:
-                _list_tabs = st.tabs(["Escolher na lista", "Editar direto na lista"])
-                with _list_tabs[0]:
-                    if _rename_filtered:
-                        _pick_rows = [{
-                            "Nome que aparece": entry["name"],
-                            "Onde": _rename_where(entry),
-                            "O que é": _rename_kind_label(entry),
-                        } for entry in _rename_filtered]
-                        _pick_state = st.dataframe(
-                            _pick_rows, use_container_width=True, hide_index=True,
-                            on_select="rerun", selection_mode="single-row",
-                            key=f"rename_pick_{_filter_sig}",
-                        )
-                        try:
-                            _picked_rows = _pick_state.selection.rows
-                        except AttributeError:
-                            _picked_rows = []
-                        if _picked_rows:
-                            _picked_index = min(_picked_rows[0], len(_rename_filtered) - 1)
-                        st.caption("Clique numa linha: o nome abre editável ao lado, com a prévia.")
-                    else:
-                        st.info("Nada com esse nome ou filtro. Limpe a busca para ver tudo de novo.")
-                with _list_tabs[1]:
-                    if _rename_filtered:
-                        _inline_rows = [{
-                            "Nome que aparece": entry["name"],
-                            "Onde": _rename_where(entry),
-                            "O que é": _rename_kind_label(entry),
-                        } for entry in _rename_filtered]
-                        _edited_rows = st.data_editor(
-                            _inline_rows, use_container_width=True, hide_index=True,
-                            disabled=["Onde", "O que é"],
-                            key=f"rename_inline_{_filter_sig}",
-                        )
-                        if hasattr(_edited_rows, "to_dict"):
-                            _edited_rows = _edited_rows.to_dict("records")
-                        _inline_changes = [
-                            {"key": entry["key"], "name": str(row.get("Nome que aparece") or "")}
-                            for entry, row in zip(_rename_filtered, _edited_rows)
-                            if str(row.get("Nome que aparece") or "").strip() != entry["name"]
-                        ]
-                        st.caption(
-                            "Edite os nomes nas linhas e salve tudo de uma vez. "
-                            "Nome vazio ou repetido na mesma página não grava: a ferramenta avisa antes."
-                        )
-                        if st.button(
-                            f"Salvar nomes da lista ({len(_inline_changes)} alterado(s))",
-                            type="primary", key="rename_inline_save",
-                            disabled=not _inline_changes,
-                        ):
-                            _rename_save(
-                                _inline_changes,
-                                "{count} nome(s) renomeado(s) na lista. "
-                                "Reabra o projeto no Power BI Desktop para conferir.",
-                            )
-                    else:
-                        st.info("Nada com esse nome ou filtro. Limpe a busca para ver tudo de novo.")
-            with _rename_cols[1]:
-                st.markdown("**Nome deste elemento**")
-                if _rename_filtered:
-                    _selected_entry = _rename_filtered[_picked_index]
-                    _new_name = st.text_input(
-                        "Nome que aparece no Power BI",
-                        value=_selected_entry["name"],
-                        key=f"rename_one_{_selected_entry['key']}",
-                        disabled=not _selected_entry["editable"],
-                        help="É o título/nome visível. O código interno não muda.",
-                    )
-                    _shown_name = _new_name.strip() or _selected_entry["name"]
-                    _pos = _selected_entry.get("position") or {}
-                    _size_text = ""
-                    if _pos.get("width") and _pos.get("height"):
-                        _size_text = (
-                            f"<br><small>{float(_pos['width']):.0f} × "
-                            f"{float(_pos['height']):.0f} na página "
-                            f"{_esc(_rename_where(_selected_entry))}</small>"
-                        )
-                    if _selected_entry["kind"] == "page":
-                        _preview_body = (
-                            '<div style="display:inline-block;background:#2F6BFF;color:#fff;'
-                            'padding:9px 18px;border-radius:10px 10px 0 0;font-weight:750">'
-                            f'{_esc(_shown_name)}</div>'
-                            '<div style="border-top:3px solid #2F6BFF;color:#52607F;'
-                            'padding-top:8px"><small>É assim que a aba da página aparece.</small></div>'
-                        )
-                    elif _selected_entry["kind"] == "bookmark":
-                        _preview_body = (
-                            '<div style="display:inline-block;background:#14245A;color:#fff;'
-                            'padding:11px 22px;border-radius:999px;font-weight:750">'
-                            f'{_esc(_shown_name)}</div>'
-                            '<div style="color:#52607F;padding-top:8px"><small>'
-                            'É o nome do botão de mostrar/esconder. A ligação dele não muda.'
-                            '</small></div>'
-                        )
-                    else:
-                        _preview_body = (
-                            '<div style="background:#fff;border:1px solid #DCE4FF;'
-                            'border-radius:16px;padding:16px;color:#14245A">'
-                            f'<strong>{_esc(_shown_name)}</strong>'
-                            f'<div style="color:#7C86AD;padding-top:6px">'
-                            f'{_esc(_rename_kind_label(_selected_entry))}</div>'
-                            f'{_size_text}</div>'
-                        )
-                    st.markdown(
-                        '<div style="background:#EEF0FA;border:1px solid #DCE4FF;'
-                        'border-radius:18px;padding:16px;margin:.4rem 0 .8rem">'
-                        '<small style="letter-spacing:.14em;color:#7C86AD">PRÉVIA</small>'
-                        f'<div style="padding:14px 4px 4px">{_preview_body}</div>'
-                        '<small style="color:#52607F">O nome é o de verdade, do seu projeto. '
-                        'Número dentro do quadro continua sendo do Power BI.</small></div>',
-                        unsafe_allow_html=True,
-                    )
-                    if not _selected_entry["editable"]:
-                        st.warning(
-                            "Este elemento está incompleto no projeto e não dá para renomear por aqui. "
-                            "Se ele aparece no Power BI, abra o projeto no Desktop, salve de novo e volte aqui."
-                        )
-                    elif not _new_name.strip():
-                        st.warning("O nome ficou vazio. Escreva um nome para poder salvar.")
-                    elif _new_name.strip() == _selected_entry["name"]:
-                        st.caption("Nome igual ao atual. Mude o texto para renomear.")
-                    if st.button(
-                        "Salvar este nome", type="primary", key="rename_one_save",
-                        disabled=(
-                            not _selected_entry["editable"]
-                            or not _new_name.strip()
-                            or _new_name.strip() == _selected_entry["name"]
-                        ),
-                    ):
-                        _rename_save(
-                            [{"key": _selected_entry["key"], "name": _new_name}],
-                            "Nome renomeado. Reabra o projeto no Power BI Desktop para conferir.",
-                        )
-                else:
-                    st.caption("Escolha um elemento na lista para editar o nome aqui do lado.")
-
-            with st.expander("Trocar texto em vários nomes de uma vez (procurar, substituir, começo e fim)"):
+            with st.expander("Detalhes: o que entra na cópia completa e o que não dá para mudar aqui"):
                 st.caption(
-                    "Vale para os elementos que estão na lista filtrada acima. "
-                    "Você vê antes e depois antes de gravar; nome vazio ou repetido não grava."
+                    "Na cópia completa entra tudo: páginas, gráficos de qualquer "
+                    "tipo, grupos, botões de mostrar/esconder, cores e imagens — "
+                    "a imagem vai dentro do arquivo da cópia."
                 )
-                _batch_cols = st.columns(4)
-                _batch_find = _batch_cols[0].text_input(
-                    "Procurar este texto", value="", key="rename_batch_find",
-                    placeholder="Ex.: CLASS_RANGE",
+                st.caption(
+                    "Tipos de quadro que existem no seu projeto hoje: "
+                    f"{', '.join(_visual_type_label(t) for t in _coverage['types'])}. "
+                    "Isso não é limite: a cópia leva qualquer gráfico que existir — "
+                    "rosca, linha, mapa, tabela, funil, medidor e os outros."
                 )
-                _batch_replace = _batch_cols[1].text_input(
-                    "Trocar por", value="", key="rename_batch_replace",
-                    placeholder="Ex.: Faixa",
-                )
-                _batch_prefix = _batch_cols[2].text_input(
-                    "Pôr no começo", value="", key="rename_batch_prefix",
-                    placeholder="Ex.: KPI · ",
-                )
-                _batch_suffix = _batch_cols[3].text_input(
-                    "Pôr no fim", value="", key="rename_batch_suffix",
-                    placeholder="Ex.: (R$)",
-                )
-                _batch_changes = []
-                _batch_rows = []
-                for entry in _rename_filtered:
-                    if not entry["editable"]:
-                        continue
-                    _candidate = entry["name"]
-                    if _batch_find:
-                        _candidate = _candidate.replace(_batch_find, _batch_replace)
-                    _candidate = f"{_batch_prefix}{_candidate}{_batch_suffix}".strip()
-                    if _candidate != entry["name"]:
-                        _batch_changes.append({"key": entry["key"], "name": _candidate})
-                        _batch_rows.append({
-                            "Antes": entry["name"], "Depois": _candidate,
-                            "Onde": _rename_where(entry),
-                            "O que é": _rename_kind_label(entry),
-                        })
-                if _batch_rows:
-                    st.dataframe(_batch_rows, use_container_width=True, hide_index=True)
-                else:
-                    st.caption("Preencha procurar/trocar, começo ou fim para ver o antes e depois aqui.")
-                if st.button(
-                    f"Aplicar nos {len(_batch_changes)} nome(s) da prévia",
-                    type="primary", key="rename_batch_save",
-                    disabled=not _batch_changes,
-                ):
-                    _rename_save(
-                        _batch_changes,
-                        "{count} nome(s) renomeado(s) em lote. "
-                        "Reabra o projeto no Power BI Desktop para conferir.",
-                    )
+                st.caption("Não dá para mudar aqui: o número e o campo de cada gráfico (isso é do modelo de dados) e quadro incompleto. O resto você edita.")
+            for _diag in _inventory["diagnostics"]:
+                _show_diagnostic(_diag)
 
-        _page_objects = next(
-            (pg["objects"] for pg in _inventory["pages"] if pg["id"] == page_id), []
-        )
-        _obj_by_id = {obj["id"]: obj for obj in _page_objects}
-        _editable_ids = [obj["id"] for obj in _page_objects if obj.get("document")]
-        _groups = [obj["id"] for obj in _page_objects if obj["type"] == "visualGroup"]
-
-        def _backup_first() -> str:
-            if backup_enabled:
-                return f" Backup: {create_backup(report_dir)}"
-            return ""
-
-        if _editable_ids:
-            st.markdown("**Mudar uma peça da página** — gráfico, cartão, texto, botão, imagem, qualquer uma")
-            st.caption("Escolha a peça, mude o que quiser e clique em Salvar esta peça. O resto fica como está.")
-            _default_obj = selected_id if selected_id in _editable_ids else _editable_ids[0]
-            _edit_id = st.selectbox(
-                "Peça que você quer mudar",
-                options=_editable_ids,
-                index=_editable_ids.index(_default_obj),
-                format_func=lambda value: (
-                    f"{_obj_by_id[value]['label']} · "
-                    f"{_visual_type_label(_obj_by_id[value]['type'])}"
-                ),
-                key=f"edit_object_{page_id}",
-            )
-            _obj = _obj_by_id[_edit_id]
-            _opos = _obj.get("position") or {}
-            st.caption(
-                f"Você está mudando: **{_obj['label']}** "
-                f"({_visual_type_label(_obj['type'])}), na página {page['name']}."
-            )
-            _ecols = st.columns(4)
-            _new_x = _ecols[0].number_input("Distância da esquerda", value=float(_opos.get("x") or 0), key=f"eo_x_{_edit_id}", help="Quanto maior, mais para a direita.")
-            _new_y = _ecols[1].number_input("Distância do topo", value=float(_opos.get("y") or 0), key=f"eo_y_{_edit_id}", help="Quanto maior, mais para baixo.")
-            _new_w = _ecols[2].number_input("Largura", min_value=1.0, value=float(_opos.get("width") or 120), key=f"eo_w_{_edit_id}")
-            _new_h = _ecols[3].number_input("Altura", min_value=1.0, value=float(_opos.get("height") or 60), key=f"eo_h_{_edit_id}")
-            _ecols3 = st.columns(3)
-            _new_title = _ecols3[0].text_input("Título do quadro", value="", key=f"eo_title_{_edit_id}", help="Deixe vazio para manter o título atual.")
-            _new_text = _ecols3[1].text_input("Texto escrito na peça", value=_obj.get("text") or "", key=f"eo_text_{_edit_id}", help="Vale para caixa de texto, botão e forma.")
-            _new_label = _ecols3[2].text_input("Nome do grupo", value=_obj["label"] if _obj["type"] == "visualGroup" else "", key=f"eo_label_{_edit_id}", help="Só para grupo: é o nome que aparece na lista.")
-            _ecols4 = st.columns(4)
-            def _hex(value, fallback):
-                return value if isinstance(value, str) and len(value) == 7 and value.startswith("#") else fallback
-            _new_bg = _ecols4[0].color_picker("Cor de fundo", value=_hex(_obj.get("background"), "#151A2D"), key=f"eo_bg_{_edit_id}")
-            _new_border = _ecols4[1].color_picker("Cor da borda", value=_hex(_obj.get("border"), "#00F0FF"), key=f"eo_border_{_edit_id}")
-            _new_title_color = _ecols4[2].color_picker("Cor do título", value=_hex(_obj.get("title_color"), "#FFFFFF"), key=f"eo_tcolor_{_edit_id}")
-            _new_fill = _ecols4[3].color_picker("Cor de dentro da forma", value="#151A2D", key=f"eo_fill_{_edit_id}")
-            _new_hidden = st.checkbox(
-                "Começa escondida (para aparecer quando clicar num botão)",
-                value=bool(_obj.get("is_hidden")), key=f"eo_hidden_{_edit_id}",
-                help="Use junto com a aba Botões que mostram/escondem.",
-            )
-            _action = _obj.get("action") or {}
-            with st.expander("Para onde vai ao clicar e ajustes avançados (opcional)"):
-                _ecols2 = st.columns(3)
-                _new_z = _ecols2[0].number_input("Quem fica na frente", value=float(_opos.get("z") or 0), key=f"eo_z_{_edit_id}", help="Número maior fica por cima dos outros.")
-                _new_tab = _ecols2[1].number_input("Ordem ao apertar Tab", value=float(_opos.get("tabOrder") or 0), key=f"eo_tab_{_edit_id}")
-                _parent_options = [""] + [g for g in _groups if g != _edit_id]
-                _parent_value = _obj.get("parent_group") or ""
-                _new_parent = _ecols2[2].selectbox(
-                    "Fica dentro do grupo", options=_parent_options,
-                    index=_parent_options.index(_parent_value) if _parent_value in _parent_options else 0,
-                    format_func=lambda value: (
-                        _obj_by_id[value]["label"] if value in _obj_by_id else "Solta na página"
-                    ),
-                    key=f"eo_parent_{_edit_id}",
-                )
-                _ecols5 = st.columns(2)
-                _action_types = ["", "PageNavigation", "Bookmark", "Back", "WebUrl"]
-                _current_action = _action.get("type") if _action.get("type") in _action_types else ""
-                _new_action_type = _ecols5[0].selectbox(
-                    "Ao clicar nesta peça", options=_action_types,
-                    index=_action_types.index(_current_action or ""),
-                    format_func=lambda value: {
-                        "": "Não faz nada", "PageNavigation": "Vai para outra página",
-                        "Bookmark": "Mostra/esconde partes da página", "Back": "Volta",
-                        "WebUrl": "Abre um endereço da internet",
-                    }[value],
-                    key=f"eo_action_{_edit_id}",
-                )
-                _current_target = str(
-                    _action.get("navigationSection") or _action.get("bookmark")
-                    or _action.get("webUrl") or ""
-                )
-                if _new_action_type == "PageNavigation":
-                    _dest_options = [pg["id"] for pg in _inventory["pages"]]
-                    _dest_names = {pg["id"]: pg["name"] for pg in _inventory["pages"]}
-                    _new_action_target = _ecols5[1].selectbox(
-                        "Vai para a página", options=_dest_options,
-                        index=_dest_options.index(_current_target)
-                        if _current_target in _dest_options else 0,
-                        format_func=lambda value: _dest_names.get(value, value),
-                        key=f"eo_dest_page_{_edit_id}",
-                    ) if _dest_options else ""
-                elif _new_action_type == "Bookmark":
-                    _dest_options = [bm["id"] for bm in _inventory["bookmarks"]]
-                    _dest_names = {bm["id"]: bm["label"] for bm in _inventory["bookmarks"]}
-                    _new_action_target = _ecols5[1].selectbox(
-                        "Mostra/esconde do jeito", options=_dest_options,
-                        index=_dest_options.index(_current_target)
-                        if _current_target in _dest_options else 0,
-                        format_func=lambda value: _dest_names.get(value, value),
-                        key=f"eo_dest_bm_{_edit_id}",
-                        help="Esses jeitos você cria na aba Botões que mostram/escondem.",
-                    ) if _dest_options else ""
-                    if not _dest_options:
-                        _ecols5[1].caption("Ainda não tem nenhum jeito criado. Crie na aba Botões que mostram/escondem.")
-                elif _new_action_type == "WebUrl":
-                    _new_action_target = _ecols5[1].text_input(
-                        "Endereço da internet", value=_current_target,
-                        key=f"eo_dest_web_{_edit_id}", placeholder="https://…",
-                    )
-                else:
-                    _new_action_target = ""
-                    _ecols5[1].caption("Sem destino: ao clicar, nada acontece." if not _new_action_type else "Volta para onde a pessoa estava.")
-            _bcols = st.columns(3)
-            if _bcols[0].button("Salvar esta peça", type="primary", key="save_object"):
-                try:
-                    _msg = edit_object(report_dir, page_id, _edit_id, {
-                        "x": _new_x, "y": _new_y, "width": _new_w, "height": _new_h,
-                        "z": int(_new_z), "tabOrder": int(_new_tab),
-                        "is_hidden": _new_hidden,
-                        "parent_group": _new_parent,
-                        "title": _new_title or None,
-                        "text": _new_text if _obj["type"] in ("textbox", "actionButton", "basicShape", "shape") else None,
-                        "label": _new_label or None,
-                        "background": _new_bg, "border": _new_border,
-                        "title_color": _new_title_color, "fill": _new_fill,
-                        "action_type": _new_action_type,
-                        "action_target": _new_action_target,
+            _rows = []
+            _detail_rows = []
+            for _page in _inventory["pages"]:
+                for _obj in _page["objects"]:
+                    _pos = _obj.get("position") or {}
+                    _rows.append({
+                        "Página": _page["name"],
+                        "Peça": _obj.get("name") or _obj["label"],
+                        "O que é": _visual_type_label(_obj["type"]),
+                        "Começa escondida": "sim" if _obj.get("is_hidden") else "não",
+                        "Dá para editar": "sim" if _obj.get("document") else "não — veja o aviso acima",
                     })
-                    _show_success(_msg + _backup_first())
-                    st.rerun()
-                except (OSError, ValueError) as error:
-                    _show_problem("Não deu para salvar esta peça", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
-            if _bcols[1].button("Fazer uma cópia", key="duplicate_object"):
-                try:
-                    _new_id = duplicate_object(report_dir, page_id, _edit_id)
-                    _show_success("Cópia feita. Ela nasceu perto da original; arraste para onde quiser." + _backup_first())
-                    st.rerun()
-                except (OSError, ValueError) as error:
-                    _show_problem("Não deu para duplicar", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
-            if _bcols[2].button("Excluir esta peça", key="delete_object"):
-                try:
-                    _msg = delete_object(report_dir, page_id, _edit_id)
-                    _show_success(_msg + _backup_first())
-                    st.rerun()
-                except (OSError, ValueError) as error:
-                    _show_problem("Não deu para excluir", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
-
-        st.markdown("**Criar uma peça nova** — escolha na lista, veja a prévia, ela nasce pronta")
-        st.caption(
-            "Menu, título de boas-vindas, cartão de vidro, painel escuro, anel "
-            "e cartão de pessoa nascem agrupados: arraste como um só. "
-            "Vidro desfocado de verdade o Power BI não faz; aqui é cartão "
-            "clarinho com borda e canto redondo, que chega bem perto."
-        )
-        _ccols = st.columns(3)
-        _create_kind = _ccols[0].selectbox(
-            "Peça que você quer criar", options=list(CREATABLE),
-            format_func=lambda value: _COMPONENT_HELP.get(value, (CREATABLE[value],))[0],
-            key="create_kind",
-        )
-        _create_text = _ccols[1].text_input(
-            "Texto que vai nela (opcional)", value="", key="create_text",
-            help="Deixe vazio para usar o texto de exemplo da prévia.",
-        )
-        _image_resources = [
-            r["name"] for r in _inventory["resources"]
-            if r["name"].casefold().endswith((".png", ".jpg", ".jpeg", ".svg", ".gif"))
-        ]
-        _create_resource = _ccols[2].selectbox(
-            "Imagem já guardada no projeto",
-            options=_image_resources or [""],
-            format_func=lambda value: value or "Nenhuma imagem guardada ainda",
-            key="create_resource",
-            help="Só é usado se a peça escolhida for Imagem.",
-        )
-        _create_image_html = ""
-        if _create_kind == "image" and _create_resource:
-            _resource_entry = next(
-                (r for r in _inventory["resources"] if r["name"] == _create_resource),
-                None,
-            )
-            if _resource_entry and _resource_entry.get("path"):
-                try:
-                    _image_bytes = (report_dir / _resource_entry["path"]).read_bytes()
-                    _mime = {
-                        ".svg": "image/svg+xml", ".png": "image/png",
-                        ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
-                        ".gif": "image/gif",
-                    }.get(Path(_create_resource).suffix.casefold(), "image/png")
-                    _create_image_html = (
-                        '<img alt="Prévia da imagem escolhida" '
-                        f'src="data:{_mime};base64,'
-                        f'{base64.b64encode(_image_bytes).decode("ascii")}" '
-                        'style="max-width:100%;max-height:150px;object-fit:contain">'
-                    )
-                except OSError:
-                    _create_image_html = ""
-        st.markdown(
-            _component_preview_html(_create_kind, _create_text, _create_image_html),
-            unsafe_allow_html=True,
-        )
-        if st.button("Criar nesta página", type="primary", key="create_component"):
+                    _detail_rows.append({
+                        "Página": _page["name"],
+                        "Peça": _obj.get("name") or _obj["label"],
+                        "Tipo": _obj["type"],
+                        "Código interno": _obj["id"],
+                        "Grupo": _obj.get("parent_group") or "",
+                        "Distância da esquerda": _pos.get("x"),
+                        "Distância do topo": _pos.get("y"),
+                        "Largura": _pos.get("width"), "Altura": _pos.get("height"),
+                        "Quem fica na frente": _pos.get("z"),
+                        "Aviso": _obj.get("diagnostic") or "",
+                    })
+            st.markdown("**Tudo que tem no relatório**")
+            st.dataframe(_rows, use_container_width=True, hide_index=True)
+            with st.expander("Detalhes técnicos da lista (código interno e medidas)"):
+                st.dataframe(_detail_rows, use_container_width=True, hide_index=True)
+        with _sub_renomear:
+            # --------------------------------------------------------------
+            # Renomear olhando tudo: lista corrida de páginas, peças e
+            # botões de mostrar/esconder; clicou, edita ao lado com
+            # prévia; também dá para editar direto na linha e trocar
+            # texto em lote vendo antes/depois. Só o nome visível muda.
+            # --------------------------------------------------------------
+            st.caption("Clique numa linha e mude o nome ao lado. Só muda o nome que aparece.")
+            _rename_flash = st.session_state.pop("rename_flash", None)
+            if _rename_flash:
+                _show_success(_rename_flash)
             try:
-                _created = create_object(
-                    report_dir, page_id, _create_kind,
-                    text=_create_text, resource_name=_create_resource,
-                )
-                st.session_state["flow_component_created"] = True
-                st.session_state["flow_saved_any"] = True
-                _show_success("Peça criada nesta página. Arraste na aba Arrumar a página para o lugar certo." + _backup_first())
-                st.rerun()
+                _rename_all = rename_entries(report_dir)
             except (OSError, ValueError) as error:
-                _show_problem("Não deu para criar esta peça", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
+                _show_problem("Não deu para montar a lista de nomes", error, "Confira se o projeto está completo e tente de novo.")
+                _rename_all = []
 
-        st.markdown("**Colar um desenho (SVG)** — logo ou ícone que outra IA fez para você")
-        st.caption(
-            "Peça o desenho para a outra IA (logo da empresa, ícone, "
-            "verde neon, fundo do seu jeito), cole o código aqui e confira "
-            "a prévia: é o desenho de verdade, do jeito que vai ficar. "
-            "Depois ele entra na página e você arrasta como qualquer peça."
-        )
-        _svg_flash = st.session_state.pop("svg_flash", None)
-        if _svg_flash:
-            _show_success(_svg_flash)
-        _svg_cols = st.columns([1, 1])
-        _svg_name = _svg_cols[0].text_input(
-            "Nome do desenho", value="Logo", key="svg_name",
-            help="É o nome que você vai ver na lista de desenhos, ex.: Logo da empresa.",
-        )
-        _svg_page_options = [pg["id"] for pg in _inventory["pages"]]
-        _svg_page_names = {pg["id"]: pg["name"] for pg in _inventory["pages"]}
-        _svg_page = _svg_cols[1].selectbox(
-            "Página onde entra",
-            options=_svg_page_options,
-            index=_svg_page_options.index(page_id)
-            if page_id in _svg_page_options else 0,
-            format_func=lambda value: _svg_page_names.get(value, value),
-            key="svg_page",
-        )
-        _svg_text = st.text_area(
-            "Cole aqui o código que a outra IA te deu",
-            value="",
-            height=180,
-            key="svg_text",
-            placeholder='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 160">…</svg>',
-        )
-        _svg_checked = None
-        if _svg_text.strip():
-            try:
-                _svg_checked = validate_svg(_svg_text)
-            except ValueError as error:
-                _show_problem("Não deu para concluir", error, "Confira o que você escolheu e tente de novo. Nada foi gravado.")
-            else:
-                _preview_cols = st.columns([1, 1])
-                with _preview_cols[0]:
-                    st.markdown(
-                        _svg_preview_html(_svg_checked["svg"]),
-                        unsafe_allow_html=True,
-                    )
-                with _preview_cols[1]:
-                    _show_success(
-                        "Desenho conferido e seguro: pode subir."
-                    )
-                    st.caption(
-                        f"Tamanho do desenho: "
-                        f"{_svg_checked['width']:g} × "
-                        f"{_svg_checked['height']:g} · "
-                        f"{max(_svg_checked['size'] / 1024, 0.1):.1f} KB."
-                    )
-                    if _svg_checked["width"]:
-                        _suggested_h = (
-                            260 * _svg_checked["height"]
-                            / _svg_checked["width"]
-                        )
-                        st.caption(
-                            "Para não deformar com 260 de largura, "
-                            f"use altura perto de {_suggested_h:.0f}."
-                        )
-        _svg_pos_cols = st.columns(4)
-        _svg_x = _svg_pos_cols[0].number_input(
-            "Distância da esquerda", min_value=0, value=40, key="svg_x")
-        _svg_y = _svg_pos_cols[1].number_input(
-            "Distância do topo", min_value=0, value=40, key="svg_y")
-        _svg_w = _svg_pos_cols[2].number_input(
-            "Largura", min_value=1, value=260, key="svg_w")
-        _svg_h = _svg_pos_cols[3].number_input(
-            "Altura", min_value=1, value=160, key="svg_h")
-        if st.button(
-            "Subir e colocar na página",
-            type="primary",
-            key="upload_svg",
-            disabled=_svg_checked is None,
-        ):
-            try:
-                _svg_backup = (
-                    f" Backup: {create_backup(report_dir)}"
-                    if backup_enabled else ""
-                )
-                _uploaded = upload_svg(
-                    report_dir, _svg_page, _svg_text,
-                    name=_svg_name,
-                    x=float(_svg_x), y=float(_svg_y),
-                    width=float(_svg_w), height=float(_svg_h),
-                )
-                st.session_state["svg_flash"] = (
-                    f"Desenho {_uploaded['file_name']} subiu e entrou na "
-                    f"página {_svg_page_names.get(_svg_page, _svg_page)}. "
-                    "Arraste e mude o tamanho na aba Arrumar a página."
-                    + _svg_backup
-                )
-                st.rerun()
-            except (OSError, ValueError) as error:
-                _show_problem("Não deu para subir o desenho", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
+            def _rename_kind_label(entry):
+                if entry["kind"] == "page":
+                    return "Página"
+                if entry["kind"] == "bookmark":
+                    return "Botão de mostrar/esconder"
+                return _visual_type_label(entry["type"])
 
-        _uploaded_svgs = list_uploaded_svgs(report_dir)
-        if _uploaded_svgs:
-            st.markdown("**Desenhos já guardados** — reaproveite ou troque a cor")
-            st.caption(
-                "Colocar usa a página, posição e tamanho escolhidos "
-                "acima. Editar troca a cor (azul hoje, roxo amanhã, "
-                "amarelo depois) ou o código, valendo para todas as "
-                "páginas que usam esse desenho."
-            )
+            def _rename_where(entry):
+                if entry["kind"] == "page":
+                    return "Aba da página"
+                if entry["page_name"]:
+                    return entry["page_name"]
+                return "Relatório inteiro"
 
-            def _svg_edit_clear_keys() -> None:
-                for _key in list(st.session_state.keys()):
-                    if _key.startswith("svg_edit_color_"):
-                        del st.session_state[_key]
-
-            def _svg_edit_start(name: str, svg: str) -> None:
-                _svg_edit_clear_keys()
-                st.session_state.pop("svg_edit_error", None)
-                st.session_state["svg_edit"] = {
-                    "name": name, "base": svg, "map": {},
-                }
-                st.session_state["svg_edit_code"] = svg
-
-            def _svg_edit_cancel() -> None:
-                _svg_edit_clear_keys()
-                st.session_state.pop("svg_edit", None)
-                st.session_state.pop("svg_edit_code", None)
-                st.session_state.pop("svg_edit_error", None)
-
-            def _svg_edit_apply_map() -> None:
-                _state = st.session_state.get("svg_edit") or {}
-                st.session_state["svg_edit_code"] = replace_svg_colors(
-                    _state.get("base", ""), _state.get("map", {})
-                )
-
-            def _svg_edit_code_changed() -> None:
-                _state = st.session_state.get("svg_edit")
-                if not _state:
-                    return
-                _state["base"] = st.session_state.get("svg_edit_code", "")
-                _state["map"] = {}
-                _svg_edit_clear_keys()
-
-            def _svg_edit_color_changed(old: str, key: str) -> None:
-                _state = st.session_state.get("svg_edit")
-                if not _state:
-                    return
-                _state.setdefault("map", {})[old] = str(
-                    st.session_state.get(key, old)
-                ).upper()
-                _svg_edit_apply_map()
-
-            def _svg_edit_preset(principal: str, color: str) -> None:
-                _state = st.session_state.get("svg_edit")
-                if not _state or not principal:
-                    return
-                # Preset leva a cor principal e os tons dela
-                # (degradê, texto) junto; neutro não mexe.
-                _mapping = svg_preset_mapping(
-                    _state.get("base", ""), color
-                )
-                _state.setdefault("map", {}).update(_mapping)
-                for _old, _new in _mapping.items():
-                    st.session_state[
-                        f"svg_edit_color_{_old[1:]}"
-                    ] = _new.lower()
-                _svg_edit_apply_map()
-
-            def _svg_edit_save(name: str) -> None:
+            def _rename_save(changes, done_message):
                 try:
                     _backup = (
                         f" Backup: {create_backup(report_dir)}"
                         if backup_enabled else ""
                     )
-                    _saved = update_uploaded_svg(
-                        report_dir, name,
-                        st.session_state.get("svg_edit_code", ""),
-                    )
+                    _result = rename_many(report_dir, changes)
                 except (OSError, ValueError) as error:
-                    st.session_state["svg_edit_error"] = (
-                        f"Não deu para salvar o desenho: {error}"
+                    _show_problem(
+                        "Não deu para renomear", error,
+                        "Confira o nome e tente de novo. Nada foi gravado.",
                     )
                     return
-                st.session_state["svg_flash"] = (
-                    f"{_saved['file_name']} atualizado — vale para "
-                    "todas as páginas que usam esse desenho, posição "
-                    "e tamanho mantidos." + _backup
-                )
-                _svg_edit_cancel()
-
-            _svg_grid = st.columns(4)
-            for _index, _entry in enumerate(_uploaded_svgs):
-                with _svg_grid[_index % 4]:
-                    if _entry.get("svg"):
-                        st.markdown(
-                            _svg_preview_html(_entry["svg"], height=90),
-                            unsafe_allow_html=True,
-                        )
-                    st.caption(
-                        f"{_entry['name']}"
-                        + (f" · {max(_entry['size'] / 1024, 0.1):.1f} KB"
-                           if _entry.get("size") is not None else "")
+                if _result["count"]:
+                    st.session_state["rename_flash"] = (
+                        done_message.format(count=_result["count"]) + _backup
                     )
-                    if _entry.get("diagnostic"):
-                        _show_diagnostic(_entry["diagnostic"])
-                    else:
-                        if st.button(
-                            "Colocar nesta página",
-                            key=f"place_svg_{_index}",
-                        ):
-                            try:
-                                _svg_backup = (
-                                    f" Backup: {create_backup(report_dir)}"
-                                    if backup_enabled else ""
-                                )
-                                place_svg_image(
-                                    report_dir, _svg_page, _entry["name"],
-                                    x=float(_svg_x), y=float(_svg_y),
-                                    width=float(_svg_w),
-                                    height=float(_svg_h),
-                                )
-                                st.session_state["svg_flash"] = (
-                                    f"{_entry['name']} entrou na página "
-                                    f"{_svg_page_names.get(_svg_page, _svg_page)}."
-                                    + _svg_backup
-                                )
-                                st.rerun()
-                            except (OSError, ValueError) as error:
-                                st.error(
-                                    f"Não foi possível colocar: {error}"
-                                )
-                        st.button(
-                            "Editar cor/código",
-                            key=f"edit_svg_{_index}",
-                            on_click=_svg_edit_start,
-                            args=(_entry["name"], _entry["svg"]),
-                        )
-
-            _svg_edit_state = st.session_state.get("svg_edit")
-            _svg_edit_entry = next(
-                (entry for entry in _uploaded_svgs
-                 if _svg_edit_state
-                 and entry["name"] == _svg_edit_state.get("name")
-                 and entry.get("svg")),
-                None,
-            )
-            if _svg_edit_state and _svg_edit_entry is None:
-                _svg_edit_cancel()
-                _svg_edit_state = None
-            if _svg_edit_state and _svg_edit_entry is not None:
-                st.markdown(
-                    f"**Editando {_svg_edit_entry['name']}** — troque a "
-                    "cor nos seletores ou mexa no código"
-                )
-                _svg_edit_error = st.session_state.pop(
-                    "svg_edit_error", None
-                )
-                if _svg_edit_error:
-                    _show_problem("Não deu para salvar o desenho", _svg_edit_error, "Confira o código colado e tente de novo.")
-                _svg_edit_base = _svg_edit_state.get("base", "")
-                _svg_edit_map = _svg_edit_state.get("map", {})
-                _svg_edit_colors = svg_colors(_svg_edit_base)
-                _svg_principal = next(
-                    (item["color"] for item in _svg_edit_colors
-                     if item["principal"]),
-                    "",
-                )
-                if _svg_principal:
-                    st.caption(
-                        "Cor principal do desenho: "
-                        f"{_svg_principal}. clique numa cor pronta para "
-                        "trocar o desenho inteiro na hora (os tons dela vão junto):"
-                    )
-                    _preset_cols = st.columns(len(SVG_COLOR_PRESETS))
-                    for _preset_col, (_preset_name, _preset_color) in zip(
-                        _preset_cols, SVG_COLOR_PRESETS.items()
-                    ):
-                        _preset_col.button(
-                            f"● {_preset_name}",
-                            key=f"svg_preset_{_preset_name}",
-                            on_click=_svg_edit_preset,
-                            args=(_svg_principal, _preset_color),
-                        )
-                if _svg_edit_colors:
-                    st.caption(
-                        "Todas as cores do desenho — trocar no seletor "
-                        "troca em todo lugar onde ela aparece:"
-                    )
-                    _color_cols = st.columns(
-                        min(4, len(_svg_edit_colors))
-                    )
-                    for _color_index, _color_item in enumerate(
-                        _svg_edit_colors
-                    ):
-                        _old_color = _color_item["color"]
-                        _color_key = f"svg_edit_color_{_old_color[1:]}"
-                        with _color_cols[
-                            _color_index % len(_color_cols)
-                        ]:
-                            st.color_picker(
-                                f"{_old_color} · {_color_item['count']}×"
-                                + (" · principal"
-                                   if _color_item["principal"] else ""),
-                                value=_svg_edit_map.get(
-                                    _old_color, _old_color
-                                ).lower(),
-                                key=_color_key,
-                                on_change=_svg_edit_color_changed,
-                                args=(_old_color, _color_key),
-                            )
+                    st.session_state["flow_saved_any"] = True
                 else:
-                    st.caption(
-                        "Esse desenho não declara cor própria "
-                        "(herda do lugar onde está)."
-                    )
-                _svg_edit_code = st.text_area(
-                    "Código do desenho (só mexa se souber o que está fazendo)",
-                    height=200,
-                    key="svg_edit_code",
-                    on_change=_svg_edit_code_changed,
-                    help=(
-                        "Mexeu no código? Saia da caixa para a prévia "
-                        "e os seletores conferirem de novo."
+                    st.session_state["rename_flash"] = "Nenhum nome mudou."
+                st.rerun()
+
+            if _rename_all:
+                _filter_cols = st.columns([1.4, 1, 1])
+                _rename_search = _filter_cols[0].text_input(
+                    "Buscar pelo nome", value="", key="rename_search",
+                    placeholder="Ex.: Mercadoria, OTD, Filial…",
+                )
+                _type_values = ["all", "page", "bookmark"] + sorted({
+                    entry["type"] for entry in _rename_all if entry["kind"] == "object"
+                })
+                _rename_type = _filter_cols[1].selectbox(
+                    "Mostrar só", options=_type_values, key="rename_type",
+                    format_func=lambda value: {
+                        "all": "Tudo", "page": "Páginas",
+                        "bookmark": "Botões de mostrar/esconder",
+                    }.get(value, _visual_type_label(value)),
+                )
+                _page_values = ["all"] + [pg["id"] for pg in _inventory["pages"]]
+                _page_labels = {pg["id"]: pg["name"] for pg in _inventory["pages"]}
+                _rename_page = _filter_cols[2].selectbox(
+                    "Na página", options=_page_values, key="rename_page",
+                    format_func=lambda value: (
+                        "Todas as páginas" if value == "all"
+                        else _page_labels.get(value, value)
                     ),
                 )
-                _svg_edit_checked = None
-                if _svg_edit_code.strip():
-                    try:
-                        _svg_edit_checked = validate_svg(_svg_edit_code)
-                    except ValueError as error:
-                        _show_problem("Não deu para concluir", error, "Confira o que você escolheu e tente de novo. Nada foi gravado.")
+                _needle = _rename_search.strip().casefold()
+                _rename_filtered = [
+                    entry for entry in _rename_all
+                    if (_rename_type == "all" or entry["kind"] == _rename_type
+                        or entry["type"] == _rename_type)
+                    and (_rename_page == "all" or entry["page_id"] == _rename_page)
+                    and (not _needle or _needle in entry["name"].casefold()
+                         or _needle in _rename_where(entry).casefold())
+                ]
+                _filter_sig = hashlib.sha256(
+                    json.dumps(
+                        [(e["key"], e["name"]) for e in _rename_filtered],
+                        ensure_ascii=False,
+                    ).encode("utf-8")
+                ).hexdigest()[:12]
+                _rename_cols = st.columns([1.55, 1])
+                _picked_index = 0
+                with _rename_cols[0]:
+                    _list_tabs = st.tabs(["Escolher na lista", "Editar direto na lista"])
+                    with _list_tabs[0]:
+                        if _rename_filtered:
+                            _pick_rows = [{
+                                "Nome que aparece": entry["name"],
+                                "Onde": _rename_where(entry),
+                                "O que é": _rename_kind_label(entry),
+                            } for entry in _rename_filtered]
+                            _pick_state = st.dataframe(
+                                _pick_rows, use_container_width=True, hide_index=True,
+                                on_select="rerun", selection_mode="single-row",
+                                key=f"rename_pick_{_filter_sig}",
+                            )
+                            try:
+                                _picked_rows = _pick_state.selection.rows
+                            except AttributeError:
+                                _picked_rows = []
+                            if _picked_rows:
+                                _picked_index = min(_picked_rows[0], len(_rename_filtered) - 1)
+                        else:
+                            st.info("Nada com esse nome ou filtro. Limpe a busca para ver tudo de novo.")
+                    with _list_tabs[1]:
+                        if _rename_filtered:
+                            _inline_rows = [{
+                                "Nome que aparece": entry["name"],
+                                "Onde": _rename_where(entry),
+                                "O que é": _rename_kind_label(entry),
+                            } for entry in _rename_filtered]
+                            _edited_rows = st.data_editor(
+                                _inline_rows, use_container_width=True, hide_index=True,
+                                disabled=["Onde", "O que é"],
+                                key=f"rename_inline_{_filter_sig}",
+                            )
+                            if hasattr(_edited_rows, "to_dict"):
+                                _edited_rows = _edited_rows.to_dict("records")
+                            _inline_changes = [
+                                {"key": entry["key"], "name": str(row.get("Nome que aparece") or "")}
+                                for entry, row in zip(_rename_filtered, _edited_rows)
+                                if str(row.get("Nome que aparece") or "").strip() != entry["name"]
+                            ]
+                            st.caption("Edite nas linhas e salve tudo de uma vez.")
+                            if st.button(
+                                f"Salvar nomes da lista ({len(_inline_changes)} alterado(s))",
+                                type="primary", key="rename_inline_save",
+                                disabled=not _inline_changes,
+                            ):
+                                _rename_save(
+                                    _inline_changes,
+                                    "{count} nome(s) renomeado(s) na lista. "
+                                    "Reabra o projeto no Power BI Desktop para conferir.",
+                                )
+                        else:
+                            st.info("Nada com esse nome ou filtro. Limpe a busca para ver tudo de novo.")
+                with _rename_cols[1]:
+                    st.markdown("**Nome deste elemento**")
+                    if _rename_filtered:
+                        _selected_entry = _rename_filtered[_picked_index]
+                        _new_name = st.text_input(
+                            "Nome que aparece no Power BI",
+                            value=_selected_entry["name"],
+                            key=f"rename_one_{_selected_entry['key']}",
+                            disabled=not _selected_entry["editable"],
+                            help="É o título/nome visível. O código interno não muda.",
+                        )
+                        _shown_name = _new_name.strip() or _selected_entry["name"]
+                        _pos = _selected_entry.get("position") or {}
+                        _size_text = ""
+                        if _pos.get("width") and _pos.get("height"):
+                            _size_text = (
+                                f"<br><small>{float(_pos['width']):.0f} × "
+                                f"{float(_pos['height']):.0f} na página "
+                                f"{_esc(_rename_where(_selected_entry))}</small>"
+                            )
+                        if _selected_entry["kind"] == "page":
+                            _preview_body = (
+                                '<div style="display:inline-block;background:#2F6BFF;color:#fff;'
+                                'padding:9px 18px;border-radius:10px 10px 0 0;font-weight:750">'
+                                f'{_esc(_shown_name)}</div>'
+                                '<div style="border-top:3px solid #2F6BFF;color:#52607F;'
+                                'padding-top:8px"><small>É assim que a aba da página aparece.</small></div>'
+                            )
+                        elif _selected_entry["kind"] == "bookmark":
+                            _preview_body = (
+                                '<div style="display:inline-block;background:#14245A;color:#fff;'
+                                'padding:11px 22px;border-radius:999px;font-weight:750">'
+                                f'{_esc(_shown_name)}</div>'
+                                '<div style="color:#52607F;padding-top:8px"><small>'
+                                'É o nome do botão de mostrar/esconder. A ligação dele não muda.'
+                                '</small></div>'
+                            )
+                        else:
+                            _preview_body = (
+                                '<div style="background:#fff;border:1px solid #DCE4FF;'
+                                'border-radius:16px;padding:16px;color:#14245A">'
+                                f'<strong>{_esc(_shown_name)}</strong>'
+                                f'<div style="color:#7C86AD;padding-top:6px">'
+                                f'{_esc(_rename_kind_label(_selected_entry))}</div>'
+                                f'{_size_text}</div>'
+                            )
+                        st.markdown(
+                            '<div style="background:#EEF0FA;border:1px solid #DCE4FF;'
+                            'border-radius:18px;padding:16px;margin:.4rem 0 .8rem">'
+                            '<small style="letter-spacing:.14em;color:#7C86AD">PRÉVIA</small>'
+                            f'<div style="padding:14px 4px 4px">{_preview_body}</div>'
+                            '</div>',                         unsafe_allow_html=True,
+                        )
+                        if not _selected_entry["editable"]:
+                            st.warning(
+                                "Este elemento está incompleto no projeto e não dá para renomear por aqui. "
+                                "Se ele aparece no Power BI, abra o projeto no Desktop, salve de novo e volte aqui."
+                            )
+                        elif not _new_name.strip():
+                            st.warning("O nome ficou vazio. Escreva um nome para poder salvar.")
+                        elif _new_name.strip() == _selected_entry["name"]:
+                            st.caption("Nome igual ao atual. Mude o texto para renomear.")
+                        if st.button(
+                            "Salvar este nome", type="primary", key="rename_one_save",
+                            disabled=(
+                                not _selected_entry["editable"]
+                                or not _new_name.strip()
+                                or _new_name.strip() == _selected_entry["name"]
+                            ),
+                        ):
+                            _rename_save(
+                                [{"key": _selected_entry["key"], "name": _new_name}],
+                                "Nome renomeado. Reabra o projeto no Power BI Desktop para conferir.",
+                            )
                     else:
-                        _edit_preview_cols = st.columns([1, 1])
-                        with _edit_preview_cols[0]:
-                            st.markdown(
-                                _svg_preview_html(
-                                    _svg_edit_checked["svg"]
-                                ),
-                                unsafe_allow_html=True,
-                            )
-                        with _edit_preview_cols[1]:
-                            _show_success(
-                                "Prévia ao vivo, com o desenho de verdade: "
-                                "é assim que fica em todas as páginas ao salvar."
-                            )
-                            st.caption(
-                                f"{_svg_edit_checked['width']:g} × "
-                                f"{_svg_edit_checked['height']:g} · "
-                                f"{max(_svg_edit_checked['size'] / 1024, 0.1):.1f} KB."
-                            )
-                _svg_edit_actions = st.columns(2)
-                _svg_edit_actions[0].button(
-                    "Salvar desenho",
-                    type="primary",
-                    key="save_svg_edit",
-                    disabled=_svg_edit_checked is None,
-                    on_click=_svg_edit_save,
-                    args=(_svg_edit_entry["name"],),
-                )
-                _svg_edit_actions[1].button(
-                    "Cancelar edição",
-                    key="cancel_svg_edit",
-                    on_click=_svg_edit_cancel,
-                )
+                        st.caption("Escolha um elemento na lista.")
 
-        with st.expander("Ajustes avançados: mostrar/esconder, página, cores e imagens guardadas"):
-            st.markdown("**Jeitos de mostrar/esconder** — o Power BI chama isso de bookmark: é uma foto de quem aparece e quem some na página")
-            if _inventory["bookmarks"]:
-                for _bm in _inventory["bookmarks"]:
-                    st.write(
-                        f"- **{_bm['label']}**"
-                        + (" · ⚠️ solto, sem ligação — veja o aviso no começo da aba" if _bm.get("diagnostic") else "")
+                with st.expander("Trocar texto em vários nomes de uma vez (procurar, substituir, começo e fim)"):
+                    st.caption(
+                        "Vale para os elementos que estão na lista filtrada acima. "
+                        "Você vê antes e depois antes de gravar; nome vazio ou repetido não grava."
                     )
-                _bm_ids = [bm["id"] for bm in _inventory["bookmarks"] if bm.get("document")]
-                if _bm_ids:
-                    _bm_by_id = {bm["id"]: bm for bm in _inventory["bookmarks"]}
-                    _edit_bm = st.selectbox("Jeito para editar", options=_bm_ids,
-                        format_func=lambda value: _bm_by_id[value]["label"], key="edit_bookmark_id")
-                    _bm_label = st.text_input("Nome deste jeito",
-                        value=_bm_by_id[_edit_bm]["label"], key=f"bm_label_{_edit_bm}")
-                    _bm_options = _bm_by_id[_edit_bm].get("options") or {}
-                    _bm_data_off = st.checkbox("Não mexer nos filtros de quem está lendo (recomendado)",
-                        value=bool(_bm_options.get("suppressData")), key=f"bm_data_{_edit_bm}")
-                    _bm_cols = st.columns(2)
-                    if _bm_cols[0].button("Salvar", key="save_bookmark"):
-                        try:
-                            _msg = edit_bookmark(report_dir, _edit_bm, {
-                                "label": _bm_label, "suppressData": _bm_data_off,
+                    _batch_cols = st.columns(4)
+                    _batch_find = _batch_cols[0].text_input(
+                        "Procurar este texto", value="", key="rename_batch_find",
+                        placeholder="Ex.: CLASS_RANGE",
+                    )
+                    _batch_replace = _batch_cols[1].text_input(
+                        "Trocar por", value="", key="rename_batch_replace",
+                        placeholder="Ex.: Faixa",
+                    )
+                    _batch_prefix = _batch_cols[2].text_input(
+                        "Pôr no começo", value="", key="rename_batch_prefix",
+                        placeholder="Ex.: KPI · ",
+                    )
+                    _batch_suffix = _batch_cols[3].text_input(
+                        "Pôr no fim", value="", key="rename_batch_suffix",
+                        placeholder="Ex.: (R$)",
+                    )
+                    _batch_changes = []
+                    _batch_rows = []
+                    for entry in _rename_filtered:
+                        if not entry["editable"]:
+                            continue
+                        _candidate = entry["name"]
+                        if _batch_find:
+                            _candidate = _candidate.replace(_batch_find, _batch_replace)
+                        _candidate = f"{_batch_prefix}{_candidate}{_batch_suffix}".strip()
+                        if _candidate != entry["name"]:
+                            _batch_changes.append({"key": entry["key"], "name": _candidate})
+                            _batch_rows.append({
+                                "Antes": entry["name"], "Depois": _candidate,
+                                "Onde": _rename_where(entry),
+                                "O que é": _rename_kind_label(entry),
                             })
-                            _show_success(_msg + _backup_first()); st.rerun()
-                        except (OSError, ValueError) as error:
-                            _show_problem("Não deu para concluir", error, "Confira o que você escolheu e tente de novo. Nada foi gravado.")
-                    if _bm_cols[1].button("Excluir este jeito", key="delete_bookmark"):
-                        try:
-                            _msg = delete_bookmark(report_dir, _edit_bm)
-                            _show_success(_msg + _backup_first()); st.rerun()
-                        except (OSError, ValueError) as error:
-                            _show_problem("Não deu para concluir", error, "Confira o que você escolheu e tente de novo. Nada foi gravado.")
-            else:
-                st.caption("Nenhum jeito de mostrar/esconder ainda. O caminho fácil é a aba Botões que mostram/escondem.")
-            _new_bm_name = st.text_input("Nome do jeito novo (guarda quem está aparecendo nesta página agora)",
-                value="", key="new_bookmark_name")
-            if st.button("Guardar do jeito que a página está agora", key="create_bookmark"):
+                    if _batch_rows:
+                        st.dataframe(_batch_rows, use_container_width=True, hide_index=True)
+                    else:
+                        st.caption("Preencha procurar/trocar, começo ou fim para ver o antes e depois aqui.")
+                    if st.button(
+                        f"Aplicar nos {len(_batch_changes)} nome(s) da prévia",
+                        type="primary", key="rename_batch_save",
+                        disabled=not _batch_changes,
+                    ):
+                        _rename_save(
+                            _batch_changes,
+                            "{count} nome(s) renomeado(s) em lote. "
+                            "Reabra o projeto no Power BI Desktop para conferir.",
+                        )
+        with _sub_mudar:
+            _page_objects = next(
+                (pg["objects"] for pg in _inventory["pages"] if pg["id"] == page_id), []
+            )
+            _obj_by_id = {obj["id"]: obj for obj in _page_objects}
+            _editable_ids = [obj["id"] for obj in _page_objects if obj.get("document")]
+            _groups = [obj["id"] for obj in _page_objects if obj["type"] == "visualGroup"]
+
+            def _backup_first() -> str:
+                if backup_enabled:
+                    return f" Backup: {create_backup(report_dir)}"
+                return ""
+
+            if _editable_ids:
+                st.caption("Escolha a peça, mude e salve. O resto fica como está.")
+                _default_obj = selected_id if selected_id in _editable_ids else _editable_ids[0]
+                _edit_id = st.selectbox(
+                    "Peça que você quer mudar",
+                    options=_editable_ids,
+                    index=_editable_ids.index(_default_obj),
+                    format_func=lambda value: (
+                        f"{_obj_by_id[value]['label']} · "
+                        f"{_visual_type_label(_obj_by_id[value]['type'])}"
+                    ),
+                    key=f"edit_object_{page_id}",
+                )
+                _obj = _obj_by_id[_edit_id]
+                _opos = _obj.get("position") or {}
+                _ecols = st.columns(4)
+                _new_x = _ecols[0].number_input("Distância da esquerda", value=float(_opos.get("x") or 0), key=f"eo_x_{_edit_id}", help="Quanto maior, mais para a direita.")
+                _new_y = _ecols[1].number_input("Distância do topo", value=float(_opos.get("y") or 0), key=f"eo_y_{_edit_id}", help="Quanto maior, mais para baixo.")
+                _new_w = _ecols[2].number_input("Largura", min_value=1.0, value=float(_opos.get("width") or 120), key=f"eo_w_{_edit_id}")
+                _new_h = _ecols[3].number_input("Altura", min_value=1.0, value=float(_opos.get("height") or 60), key=f"eo_h_{_edit_id}")
+                _ecols3 = st.columns(3)
+                _new_title = _ecols3[0].text_input("Título do quadro", value="", key=f"eo_title_{_edit_id}", help="Deixe vazio para manter o título atual.")
+                _new_text = _ecols3[1].text_input("Texto escrito na peça", value=_obj.get("text") or "", key=f"eo_text_{_edit_id}", help="Vale para caixa de texto, botão e forma.")
+                _new_label = _ecols3[2].text_input("Nome do grupo", value=_obj["label"] if _obj["type"] == "visualGroup" else "", key=f"eo_label_{_edit_id}", help="Só para grupo: é o nome que aparece na lista.")
+                _ecols4 = st.columns(4)
+                def _hex(value, fallback):
+                    return value if isinstance(value, str) and len(value) == 7 and value.startswith("#") else fallback
+                _new_bg = _ecols4[0].color_picker("Cor de fundo", value=_hex(_obj.get("background"), "#151A2D"), key=f"eo_bg_{_edit_id}")
+                _new_border = _ecols4[1].color_picker("Cor da borda", value=_hex(_obj.get("border"), "#00F0FF"), key=f"eo_border_{_edit_id}")
+                _new_title_color = _ecols4[2].color_picker("Cor do título", value=_hex(_obj.get("title_color"), "#FFFFFF"), key=f"eo_tcolor_{_edit_id}")
+                _new_fill = _ecols4[3].color_picker("Cor de dentro da forma", value="#151A2D", key=f"eo_fill_{_edit_id}")
+                _new_hidden = st.checkbox(
+                    "Começa escondida (para aparecer quando clicar num botão)",
+                    value=bool(_obj.get("is_hidden")), key=f"eo_hidden_{_edit_id}",
+                    help="Use junto com a aba Botões que mostram/escondem.",
+                )
+                _action = _obj.get("action") or {}
+                with st.expander("Para onde vai ao clicar e ajustes avançados (opcional)"):
+                    _ecols2 = st.columns(3)
+                    _new_z = _ecols2[0].number_input("Quem fica na frente", value=float(_opos.get("z") or 0), key=f"eo_z_{_edit_id}", help="Número maior fica por cima dos outros.")
+                    _new_tab = _ecols2[1].number_input("Ordem ao apertar Tab", value=float(_opos.get("tabOrder") or 0), key=f"eo_tab_{_edit_id}")
+                    _parent_options = [""] + [g for g in _groups if g != _edit_id]
+                    _parent_value = _obj.get("parent_group") or ""
+                    _new_parent = _ecols2[2].selectbox(
+                        "Fica dentro do grupo", options=_parent_options,
+                        index=_parent_options.index(_parent_value) if _parent_value in _parent_options else 0,
+                        format_func=lambda value: (
+                            _obj_by_id[value]["label"] if value in _obj_by_id else "Solta na página"
+                        ),
+                        key=f"eo_parent_{_edit_id}",
+                    )
+                    _ecols5 = st.columns(2)
+                    _action_types = ["", "PageNavigation", "Bookmark", "Back", "WebUrl"]
+                    _current_action = _action.get("type") if _action.get("type") in _action_types else ""
+                    _new_action_type = _ecols5[0].selectbox(
+                        "Ao clicar nesta peça", options=_action_types,
+                        index=_action_types.index(_current_action or ""),
+                        format_func=lambda value: {
+                            "": "Não faz nada", "PageNavigation": "Vai para outra página",
+                            "Bookmark": "Mostra/esconde partes da página", "Back": "Volta",
+                            "WebUrl": "Abre um endereço da internet",
+                        }[value],
+                        key=f"eo_action_{_edit_id}",
+                    )
+                    _current_target = str(
+                        _action.get("navigationSection") or _action.get("bookmark")
+                        or _action.get("webUrl") or ""
+                    )
+                    if _new_action_type == "PageNavigation":
+                        _dest_options = [pg["id"] for pg in _inventory["pages"]]
+                        _dest_names = {pg["id"]: pg["name"] for pg in _inventory["pages"]}
+                        _new_action_target = _ecols5[1].selectbox(
+                            "Vai para a página", options=_dest_options,
+                            index=_dest_options.index(_current_target)
+                            if _current_target in _dest_options else 0,
+                            format_func=lambda value: _dest_names.get(value, value),
+                            key=f"eo_dest_page_{_edit_id}",
+                        ) if _dest_options else ""
+                    elif _new_action_type == "Bookmark":
+                        _dest_options = [bm["id"] for bm in _inventory["bookmarks"]]
+                        _dest_names = {bm["id"]: bm["label"] for bm in _inventory["bookmarks"]}
+                        _new_action_target = _ecols5[1].selectbox(
+                            "Mostra/esconde do jeito", options=_dest_options,
+                            index=_dest_options.index(_current_target)
+                            if _current_target in _dest_options else 0,
+                            format_func=lambda value: _dest_names.get(value, value),
+                            key=f"eo_dest_bm_{_edit_id}",
+                            help="Esses jeitos você cria na aba Botões que mostram/escondem.",
+                        ) if _dest_options else ""
+                        if not _dest_options:
+                            _ecols5[1].caption("Ainda não tem nenhum jeito criado. Crie na aba Botões que mostram/escondem.")
+                    elif _new_action_type == "WebUrl":
+                        _new_action_target = _ecols5[1].text_input(
+                            "Endereço da internet", value=_current_target,
+                            key=f"eo_dest_web_{_edit_id}", placeholder="https://…",
+                        )
+                    else:
+                        _new_action_target = ""
+                        _ecols5[1].caption("Sem destino: ao clicar, nada acontece." if not _new_action_type else "Volta para onde a pessoa estava.")
+                _bcols = st.columns(3)
+                if _bcols[0].button("Salvar esta peça", type="primary", key="save_object"):
+                    try:
+                        _msg = edit_object(report_dir, page_id, _edit_id, {
+                            "x": _new_x, "y": _new_y, "width": _new_w, "height": _new_h,
+                            "z": int(_new_z), "tabOrder": int(_new_tab),
+                            "is_hidden": _new_hidden,
+                            "parent_group": _new_parent,
+                            "title": _new_title or None,
+                            "text": _new_text if _obj["type"] in ("textbox", "actionButton", "basicShape", "shape") else None,
+                            "label": _new_label or None,
+                            "background": _new_bg, "border": _new_border,
+                            "title_color": _new_title_color, "fill": _new_fill,
+                            "action_type": _new_action_type,
+                            "action_target": _new_action_target,
+                        })
+                        _show_success(_msg + _backup_first())
+                        st.rerun()
+                    except (OSError, ValueError) as error:
+                        _show_problem("Não deu para salvar esta peça", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
+                if _bcols[1].button("Fazer uma cópia", key="duplicate_object"):
+                    try:
+                        _new_id = duplicate_object(report_dir, page_id, _edit_id)
+                        _show_success("Cópia feita. Ela nasceu perto da original; arraste para onde quiser." + _backup_first())
+                        st.rerun()
+                    except (OSError, ValueError) as error:
+                        _show_problem("Não deu para duplicar", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
+                if _bcols[2].button("Excluir esta peça", key="delete_object"):
+                    try:
+                        _msg = delete_object(report_dir, page_id, _edit_id)
+                        _show_success(_msg + _backup_first())
+                        st.rerun()
+                    except (OSError, ValueError) as error:
+                        _show_problem("Não deu para excluir", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
+        with _sub_criar:
+            st.caption("Escolha a peça, veja a prévia e crie. Ela nasce pronta para arrastar.")
+            _ccols = st.columns(3)
+            _create_kind = _ccols[0].selectbox(
+                "Peça que você quer criar", options=list(CREATABLE),
+                format_func=lambda value: _COMPONENT_HELP.get(value, (CREATABLE[value],))[0],
+                key="create_kind",
+            )
+            _create_text = _ccols[1].text_input(
+                "Texto que vai nela (opcional)", value="", key="create_text",
+                help="Deixe vazio para usar o texto de exemplo da prévia.",
+            )
+            _image_resources = [
+                r["name"] for r in _inventory["resources"]
+                if r["name"].casefold().endswith((".png", ".jpg", ".jpeg", ".svg", ".gif"))
+            ]
+            _create_resource = _ccols[2].selectbox(
+                "Imagem já guardada no projeto",
+                options=_image_resources or [""],
+                format_func=lambda value: value or "Nenhuma imagem guardada ainda",
+                key="create_resource",
+                help="Só é usado se a peça escolhida for Imagem.",
+            )
+            _create_image_html = ""
+            if _create_kind == "image" and _create_resource:
+                _resource_entry = next(
+                    (r for r in _inventory["resources"] if r["name"] == _create_resource),
+                    None,
+                )
+                if _resource_entry and _resource_entry.get("path"):
+                    try:
+                        _image_bytes = (report_dir / _resource_entry["path"]).read_bytes()
+                        _mime = {
+                            ".svg": "image/svg+xml", ".png": "image/png",
+                            ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                            ".gif": "image/gif",
+                        }.get(Path(_create_resource).suffix.casefold(), "image/png")
+                        _create_image_html = (
+                            '<img alt="Prévia da imagem escolhida" '
+                            f'src="data:{_mime};base64,'
+                            f'{base64.b64encode(_image_bytes).decode("ascii")}" '
+                            'style="max-width:100%;max-height:150px;object-fit:contain">'
+                        )
+                    except OSError:
+                        _create_image_html = ""
+            st.markdown(
+                _component_preview_html(_create_kind, _create_text, _create_image_html),
+                unsafe_allow_html=True,
+            )
+            if st.button("Criar nesta página", type="primary", key="create_component"):
                 try:
-                    _created_bm = create_bookmark(report_dir, page_id, _new_bm_name)
-                    _show_success("Guardado. Agora dá para ligar um botão a esse jeito." + _backup_first())
+                    _created = create_object(
+                        report_dir, page_id, _create_kind,
+                        text=_create_text, resource_name=_create_resource,
+                    )
+                    st.session_state["flow_component_created"] = True
+                    st.session_state["flow_saved_any"] = True
+                    _show_success("Peça criada nesta página. Arraste na aba Arrumar a página para o lugar certo." + _backup_first())
                     st.rerun()
                 except (OSError, ValueError) as error:
-                    _show_problem("Não deu para concluir", error, "Confira o que você escolheu e tente de novo. Nada foi gravado.")
-
-            st.markdown("**Esta página**")
-            _pcols = st.columns(4)
-            _page_name = _pcols[0].text_input("Nome da página", value=page["name"], key=f"page_name_{page_id}")
-            _page_w = _pcols[1].number_input("Largura", min_value=100, value=int(page_width), key=f"page_w_{page_id}")
-            _page_h = _pcols[2].number_input("Altura", min_value=100, value=int(page_height), key=f"page_h_{page_id}")
-            _page_bg = _pcols[3].color_picker("Fundo da página (cor)", value="#090B14", key=f"page_bg_{page_id}")
-            _pcols2 = st.columns(3)
-            _display_options = ["FitToPage", "FitToWidth", "ActualSize"]
-            _page_display = _pcols2[0].selectbox("Como a página se encaixa na tela", options=_display_options,
-                format_func=lambda value: {"FitToPage": "Cabe inteira na tela", "FitToWidth": "Cabe na largura", "ActualSize": "Tamanho de verdade"}[value],
-                index=_display_options.index(page.get("display_option"))
-                if page.get("display_option") in _display_options else 0,
-                key=f"page_display_{page_id}")
-            _page_order = _pcols2[1].number_input("Posição na fila de páginas (0 = primeira)", min_value=0,
-                value=int(next((pg["order"] for pg in _inventory["pages"] if pg["id"] == page_id), 0)),
-                key=f"page_order_{page_id}")
-            _page_hidden = _pcols2[2].checkbox("Esconder esta página de quem lê",
-                value=page.get("visibility") == "Hidden", key=f"page_hidden_{page_id}")
-            if st.button("Salvar esta página", key="save_page"):
+                    _show_problem("Não deu para criar esta peça", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
+        with _sub_svg:
+            st.caption("Cole o código do desenho que outra IA fez e confira a prévia.")
+            _svg_flash = st.session_state.pop("svg_flash", None)
+            if _svg_flash:
+                _show_success(_svg_flash)
+            _svg_cols = st.columns([1, 1])
+            _svg_name = _svg_cols[0].text_input(
+                "Nome do desenho", value="Logo", key="svg_name",
+                help="É o nome que você vai ver na lista de desenhos, ex.: Logo da empresa.",
+            )
+            _svg_page_options = [pg["id"] for pg in _inventory["pages"]]
+            _svg_page_names = {pg["id"]: pg["name"] for pg in _inventory["pages"]}
+            _svg_page = _svg_cols[1].selectbox(
+                "Página onde entra",
+                options=_svg_page_options,
+                index=_svg_page_options.index(page_id)
+                if page_id in _svg_page_options else 0,
+                format_func=lambda value: _svg_page_names.get(value, value),
+                key="svg_page",
+            )
+            _svg_text = st.text_area(
+                "Cole aqui o código que a outra IA te deu",
+                value="",
+                height=180,
+                key="svg_text",
+                placeholder='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 160">…</svg>',
+            )
+            _svg_checked = None
+            if _svg_text.strip():
                 try:
-                    _msg = edit_page(report_dir, page_id, {
-                        "name": _page_name, "width": int(_page_w), "height": int(_page_h),
-                        "display_option": _page_display,
-                        "visibility": "Hidden" if _page_hidden else "",
-                        "background_color": _page_bg,
-                        "order": int(_page_order),
-                    })
-                    _show_success(_msg + _backup_first()); st.rerun()
-                except (OSError, ValueError) as error:
+                    _svg_checked = validate_svg(_svg_text)
+                except ValueError as error:
                     _show_problem("Não deu para concluir", error, "Confira o que você escolheu e tente de novo. Nada foi gravado.")
-
-            st.markdown("**Cores do relatório e imagens guardadas**")
-            _theme = _inventory.get("theme")
-            st.write(
-                f"Cara atual: **{_theme['name']}**"
-                if _theme else "Cara atual: a padrão do Power BI, sem cara própria ainda."
-            )
-            for _resource in _inventory["resources"]:
-                if _resource.get("is_base_theme"):
-                    _size = (
-                        "cores padrão do Power BI — ficam no Desktop, "
-                        "não na pasta do projeto; está tudo certo"
-                    )
-                elif _resource.get("size") is not None:
-                    _size = f"{max(_resource['size'] / 1024, 0.1):.1f} KB, guardada no projeto"
                 else:
-                    _size = "⚠️ citada no projeto, mas o arquivo não está lá"
-                st.write(f"- **{_resource['name']}** · {_size}")
-                if not _resource["registered"]:
-                    st.caption("⚠️ Este arquivo está na pasta, mas o relatório não sabe que ele existe. Suba de novo pela seção Colar um desenho para ele entrar direito.")
-            st.caption(
-                "Na cópia completa, imagem e fundo vão dentro do arquivo da "
-                "cópia. Ao trazer de volta, eles são recriados aqui. "
-                "As cores padrão do Power BI não vão na cópia: elas ficam no "
-                "Desktop e está tudo certo."
-            )
+                    _preview_cols = st.columns([1, 1])
+                    with _preview_cols[0]:
+                        st.markdown(
+                            _svg_preview_html(_svg_checked["svg"]),
+                            unsafe_allow_html=True,
+                        )
+                    with _preview_cols[1]:
+                        st.caption(
+                            f"{_svg_checked['width']:g} × {_svg_checked['height']:g} · "
+                            f"{max(_svg_checked['size'] / 1024, 0.1):.1f} KB. Pode subir."
+                        )
+            _svg_pos_cols = st.columns(4)
+            _svg_x = _svg_pos_cols[0].number_input(
+                "Distância da esquerda", min_value=0, value=40, key="svg_x")
+            _svg_y = _svg_pos_cols[1].number_input(
+                "Distância do topo", min_value=0, value=40, key="svg_y")
+            _svg_w = _svg_pos_cols[2].number_input(
+                "Largura", min_value=1, value=260, key="svg_w")
+            _svg_h = _svg_pos_cols[3].number_input(
+                "Altura", min_value=1, value=160, key="svg_h")
+            if st.button(
+                "Subir e colocar na página",
+                type="primary",
+                key="upload_svg",
+                disabled=_svg_checked is None,
+            ):
+                try:
+                    _svg_backup = (
+                        f" Backup: {create_backup(report_dir)}"
+                        if backup_enabled else ""
+                    )
+                    _uploaded = upload_svg(
+                        report_dir, _svg_page, _svg_text,
+                        name=_svg_name,
+                        x=float(_svg_x), y=float(_svg_y),
+                        width=float(_svg_w), height=float(_svg_h),
+                    )
+                    st.session_state["svg_flash"] = (
+                        f"Desenho {_uploaded['file_name']} subiu e entrou na "
+                        f"página {_svg_page_names.get(_svg_page, _svg_page)}. "
+                        "Arraste e mude o tamanho na aba Arrumar a página."
+                        + _svg_backup
+                    )
+                    st.rerun()
+                except (OSError, ValueError) as error:
+                    _show_problem("Não deu para subir o desenho", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
 
+            _uploaded_svgs = list_uploaded_svgs(report_dir)
+            if _uploaded_svgs:
+                st.markdown("**Desenhos já guardados**")
+                st.caption("Reaproveite em outra página ou troque a cor.")
+
+                def _svg_edit_clear_keys() -> None:
+                    for _key in list(st.session_state.keys()):
+                        if _key.startswith("svg_edit_color_"):
+                            del st.session_state[_key]
+
+                def _svg_edit_start(name: str, svg: str) -> None:
+                    _svg_edit_clear_keys()
+                    st.session_state.pop("svg_edit_error", None)
+                    st.session_state["svg_edit"] = {
+                        "name": name, "base": svg, "map": {},
+                    }
+                    st.session_state["svg_edit_code"] = svg
+
+                def _svg_edit_cancel() -> None:
+                    _svg_edit_clear_keys()
+                    st.session_state.pop("svg_edit", None)
+                    st.session_state.pop("svg_edit_code", None)
+                    st.session_state.pop("svg_edit_error", None)
+
+                def _svg_edit_apply_map() -> None:
+                    _state = st.session_state.get("svg_edit") or {}
+                    st.session_state["svg_edit_code"] = replace_svg_colors(
+                        _state.get("base", ""), _state.get("map", {})
+                    )
+
+                def _svg_edit_code_changed() -> None:
+                    _state = st.session_state.get("svg_edit")
+                    if not _state:
+                        return
+                    _state["base"] = st.session_state.get("svg_edit_code", "")
+                    _state["map"] = {}
+                    _svg_edit_clear_keys()
+
+                def _svg_edit_color_changed(old: str, key: str) -> None:
+                    _state = st.session_state.get("svg_edit")
+                    if not _state:
+                        return
+                    _state.setdefault("map", {})[old] = str(
+                        st.session_state.get(key, old)
+                    ).upper()
+                    _svg_edit_apply_map()
+
+                def _svg_edit_preset(principal: str, color: str) -> None:
+                    _state = st.session_state.get("svg_edit")
+                    if not _state or not principal:
+                        return
+                    # Preset leva a cor principal e os tons dela
+                    # (degradê, texto) junto; neutro não mexe.
+                    _mapping = svg_preset_mapping(
+                        _state.get("base", ""), color
+                    )
+                    _state.setdefault("map", {}).update(_mapping)
+                    for _old, _new in _mapping.items():
+                        st.session_state[
+                            f"svg_edit_color_{_old[1:]}"
+                        ] = _new.lower()
+                    _svg_edit_apply_map()
+
+                def _svg_edit_save(name: str) -> None:
+                    try:
+                        _backup = (
+                            f" Backup: {create_backup(report_dir)}"
+                            if backup_enabled else ""
+                        )
+                        _saved = update_uploaded_svg(
+                            report_dir, name,
+                            st.session_state.get("svg_edit_code", ""),
+                        )
+                    except (OSError, ValueError) as error:
+                        st.session_state["svg_edit_error"] = (
+                            f"Não deu para salvar o desenho: {error}"
+                        )
+                        return
+                    st.session_state["svg_flash"] = (
+                        f"{_saved['file_name']} atualizado — vale para "
+                        "todas as páginas que usam esse desenho, posição "
+                        "e tamanho mantidos." + _backup
+                    )
+                    _svg_edit_cancel()
+
+                _svg_grid = st.columns(4)
+                for _index, _entry in enumerate(_uploaded_svgs):
+                    with _svg_grid[_index % 4]:
+                        if _entry.get("svg"):
+                            st.markdown(
+                                _svg_preview_html(_entry["svg"], height=90),
+                                unsafe_allow_html=True,
+                            )
+                        st.caption(
+                            f"{_entry['name']}"
+                            + (f" · {max(_entry['size'] / 1024, 0.1):.1f} KB"
+                               if _entry.get("size") is not None else "")
+                        )
+                        if _entry.get("diagnostic"):
+                            _show_diagnostic(_entry["diagnostic"])
+                        else:
+                            if st.button(
+                                "Colocar nesta página",
+                                key=f"place_svg_{_index}",
+                            ):
+                                try:
+                                    _svg_backup = (
+                                        f" Backup: {create_backup(report_dir)}"
+                                        if backup_enabled else ""
+                                    )
+                                    place_svg_image(
+                                        report_dir, _svg_page, _entry["name"],
+                                        x=float(_svg_x), y=float(_svg_y),
+                                        width=float(_svg_w),
+                                        height=float(_svg_h),
+                                    )
+                                    st.session_state["svg_flash"] = (
+                                        f"{_entry['name']} entrou na página "
+                                        f"{_svg_page_names.get(_svg_page, _svg_page)}."
+                                        + _svg_backup
+                                    )
+                                    st.rerun()
+                                except (OSError, ValueError) as error:
+                                    st.error(
+                                        f"Não foi possível colocar: {error}"
+                                    )
+                            st.button(
+                                "Editar cor/código",
+                                key=f"edit_svg_{_index}",
+                                on_click=_svg_edit_start,
+                                args=(_entry["name"], _entry["svg"]),
+                            )
+
+                _svg_edit_state = st.session_state.get("svg_edit")
+                _svg_edit_entry = next(
+                    (entry for entry in _uploaded_svgs
+                     if _svg_edit_state
+                     and entry["name"] == _svg_edit_state.get("name")
+                     and entry.get("svg")),
+                    None,
+                )
+                if _svg_edit_state and _svg_edit_entry is None:
+                    _svg_edit_cancel()
+                    _svg_edit_state = None
+                if _svg_edit_state and _svg_edit_entry is not None:
+                    st.markdown(f"**Editando {_svg_edit_entry['name']}**")
+                    _svg_edit_error = st.session_state.pop(
+                        "svg_edit_error", None
+                    )
+                    if _svg_edit_error:
+                        _show_problem("Não deu para salvar o desenho", _svg_edit_error, "Confira o código colado e tente de novo.")
+                    _svg_edit_base = _svg_edit_state.get("base", "")
+                    _svg_edit_map = _svg_edit_state.get("map", {})
+                    _svg_edit_colors = svg_colors(_svg_edit_base)
+                    _svg_principal = next(
+                        (item["color"] for item in _svg_edit_colors
+                         if item["principal"]),
+                        "",
+                    )
+                    if _svg_principal:
+                        st.caption("Cor pronta troca o desenho inteiro:")
+                        _preset_cols = st.columns(len(SVG_COLOR_PRESETS))
+                        for _preset_col, (_preset_name, _preset_color) in zip(
+                            _preset_cols, SVG_COLOR_PRESETS.items()
+                        ):
+                            _preset_col.button(
+                                f"● {_preset_name}",
+                                key=f"svg_preset_{_preset_name}",
+                                on_click=_svg_edit_preset,
+                                args=(_svg_principal, _preset_color),
+                            )
+                    if _svg_edit_colors:
+                        st.caption("Ou troque cor por cor:")
+                        _color_cols = st.columns(
+                            min(4, len(_svg_edit_colors))
+                        )
+                        for _color_index, _color_item in enumerate(
+                            _svg_edit_colors
+                        ):
+                            _old_color = _color_item["color"]
+                            _color_key = f"svg_edit_color_{_old_color[1:]}"
+                            with _color_cols[
+                                _color_index % len(_color_cols)
+                            ]:
+                                st.color_picker(
+                                    f"{_old_color} · {_color_item['count']}×"
+                                    + (" · principal"
+                                       if _color_item["principal"] else ""),
+                                    value=_svg_edit_map.get(
+                                        _old_color, _old_color
+                                    ).lower(),
+                                    key=_color_key,
+                                    on_change=_svg_edit_color_changed,
+                                    args=(_old_color, _color_key),
+                                )
+                    else:
+                        st.caption(
+                            "Esse desenho não declara cor própria "
+                            "(herda do lugar onde está)."
+                        )
+                    _svg_edit_code = st.text_area(
+                        "Código do desenho (só mexa se souber o que está fazendo)",
+                        height=200,
+                        key="svg_edit_code",
+                        on_change=_svg_edit_code_changed,
+                        help=(
+                            "Mexeu no código? Saia da caixa para a prévia "
+                            "e os seletores conferirem de novo."
+                        ),
+                    )
+                    _svg_edit_checked = None
+                    if _svg_edit_code.strip():
+                        try:
+                            _svg_edit_checked = validate_svg(_svg_edit_code)
+                        except ValueError as error:
+                            _show_problem("Não deu para concluir", error, "Confira o que você escolheu e tente de novo. Nada foi gravado.")
+                        else:
+                            _edit_preview_cols = st.columns([1, 1])
+                            with _edit_preview_cols[0]:
+                                st.markdown(
+                                    _svg_preview_html(
+                                        _svg_edit_checked["svg"]
+                                    ),
+                                    unsafe_allow_html=True,
+                                )
+                            with _edit_preview_cols[1]:
+                                st.caption("É assim que fica ao salvar.")
+                                st.caption(
+                                    f"{_svg_edit_checked['width']:g} × "
+                                    f"{_svg_edit_checked['height']:g} · "
+                                    f"{max(_svg_edit_checked['size'] / 1024, 0.1):.1f} KB."
+                                )
+                    _svg_edit_actions = st.columns(2)
+                    _svg_edit_actions[0].button(
+                        "Salvar desenho",
+                        type="primary",
+                        key="save_svg_edit",
+                        disabled=_svg_edit_checked is None,
+                        on_click=_svg_edit_save,
+                        args=(_svg_edit_entry["name"],),
+                    )
+                    _svg_edit_actions[1].button(
+                        "Cancelar edição",
+                        key="cancel_svg_edit",
+                        on_click=_svg_edit_cancel,
+                    )
+        with _sub_tudo:
+            with st.expander("Ajustes avançados: mostrar/esconder, página, cores e imagens guardadas"):
+                st.markdown("**Jeitos de mostrar/esconder** — o Power BI chama isso de bookmark: é uma foto de quem aparece e quem some na página")
+                if _inventory["bookmarks"]:
+                    for _bm in _inventory["bookmarks"]:
+                        st.write(
+                            f"- **{_bm['label']}**"
+                            + (" · ⚠️ solto, sem ligação — veja o aviso no começo da aba" if _bm.get("diagnostic") else "")
+                        )
+                    _bm_ids = [bm["id"] for bm in _inventory["bookmarks"] if bm.get("document")]
+                    if _bm_ids:
+                        _bm_by_id = {bm["id"]: bm for bm in _inventory["bookmarks"]}
+                        _edit_bm = st.selectbox("Jeito para editar", options=_bm_ids,
+                            format_func=lambda value: _bm_by_id[value]["label"], key="edit_bookmark_id")
+                        _bm_label = st.text_input("Nome deste jeito",
+                            value=_bm_by_id[_edit_bm]["label"], key=f"bm_label_{_edit_bm}")
+                        _bm_options = _bm_by_id[_edit_bm].get("options") or {}
+                        _bm_data_off = st.checkbox("Não mexer nos filtros de quem está lendo (recomendado)",
+                            value=bool(_bm_options.get("suppressData")), key=f"bm_data_{_edit_bm}")
+                        _bm_cols = st.columns(2)
+                        if _bm_cols[0].button("Salvar", key="save_bookmark"):
+                            try:
+                                _msg = edit_bookmark(report_dir, _edit_bm, {
+                                    "label": _bm_label, "suppressData": _bm_data_off,
+                                })
+                                _show_success(_msg + _backup_first()); st.rerun()
+                            except (OSError, ValueError) as error:
+                                _show_problem("Não deu para concluir", error, "Confira o que você escolheu e tente de novo. Nada foi gravado.")
+                        if _bm_cols[1].button("Excluir este jeito", key="delete_bookmark"):
+                            try:
+                                _msg = delete_bookmark(report_dir, _edit_bm)
+                                _show_success(_msg + _backup_first()); st.rerun()
+                            except (OSError, ValueError) as error:
+                                _show_problem("Não deu para concluir", error, "Confira o que você escolheu e tente de novo. Nada foi gravado.")
+                else:
+                    st.caption("Nenhum jeito de mostrar/esconder ainda. O caminho fácil é a aba Botões que mostram/escondem.")
+                _new_bm_name = st.text_input("Nome do jeito novo (guarda quem está aparecendo nesta página agora)",
+                    value="", key="new_bookmark_name")
+                if st.button("Guardar do jeito que a página está agora", key="create_bookmark"):
+                    try:
+                        _created_bm = create_bookmark(report_dir, page_id, _new_bm_name)
+                        _show_success("Guardado. Agora dá para ligar um botão a esse jeito." + _backup_first())
+                        st.rerun()
+                    except (OSError, ValueError) as error:
+                        _show_problem("Não deu para concluir", error, "Confira o que você escolheu e tente de novo. Nada foi gravado.")
+
+                st.markdown("**Esta página**")
+                _pcols = st.columns(4)
+                _page_name = _pcols[0].text_input("Nome da página", value=page["name"], key=f"page_name_{page_id}")
+                _page_w = _pcols[1].number_input("Largura", min_value=100, value=int(page_width), key=f"page_w_{page_id}")
+                _page_h = _pcols[2].number_input("Altura", min_value=100, value=int(page_height), key=f"page_h_{page_id}")
+                _page_bg = _pcols[3].color_picker("Fundo da página (cor)", value="#090B14", key=f"page_bg_{page_id}")
+                _pcols2 = st.columns(3)
+                _display_options = ["FitToPage", "FitToWidth", "ActualSize"]
+                _page_display = _pcols2[0].selectbox("Como a página se encaixa na tela", options=_display_options,
+                    format_func=lambda value: {"FitToPage": "Cabe inteira na tela", "FitToWidth": "Cabe na largura", "ActualSize": "Tamanho de verdade"}[value],
+                    index=_display_options.index(page.get("display_option"))
+                    if page.get("display_option") in _display_options else 0,
+                    key=f"page_display_{page_id}")
+                _page_order = _pcols2[1].number_input("Posição na fila de páginas (0 = primeira)", min_value=0,
+                    value=int(next((pg["order"] for pg in _inventory["pages"] if pg["id"] == page_id), 0)),
+                    key=f"page_order_{page_id}")
+                _page_hidden = _pcols2[2].checkbox("Esconder esta página de quem lê",
+                    value=page.get("visibility") == "Hidden", key=f"page_hidden_{page_id}")
+                if st.button("Salvar esta página", key="save_page"):
+                    try:
+                        _msg = edit_page(report_dir, page_id, {
+                            "name": _page_name, "width": int(_page_w), "height": int(_page_h),
+                            "display_option": _page_display,
+                            "visibility": "Hidden" if _page_hidden else "",
+                            "background_color": _page_bg,
+                            "order": int(_page_order),
+                        })
+                        _show_success(_msg + _backup_first()); st.rerun()
+                    except (OSError, ValueError) as error:
+                        _show_problem("Não deu para concluir", error, "Confira o que você escolheu e tente de novo. Nada foi gravado.")
+
+                st.markdown("**Cores do relatório e imagens guardadas**")
+                _theme = _inventory.get("theme")
+                st.write(
+                    f"Cara atual: **{_theme['name']}**"
+                    if _theme else "Cara atual: a padrão do Power BI, sem cara própria ainda."
+                )
+                for _resource in _inventory["resources"]:
+                    if _resource.get("is_base_theme"):
+                        _size = (
+                            "cores padrão do Power BI — ficam no Desktop, "
+                            "não na pasta do projeto; está tudo certo"
+                        )
+                    elif _resource.get("size") is not None:
+                        _size = f"{max(_resource['size'] / 1024, 0.1):.1f} KB, guardada no projeto"
+                    else:
+                        _size = "⚠️ citada no projeto, mas o arquivo não está lá"
+                    st.write(f"- **{_resource['name']}** · {_size}")
+                    if not _resource["registered"]:
+                        st.caption("⚠️ Este arquivo está na pasta, mas o relatório não sabe que ele existe. Suba de novo pela seção Colar um desenho para ele entrar direito.")
+                st.caption(
+                    "Na cópia completa, imagem e fundo vão dentro do arquivo da "
+                    "cópia. Ao trazer de volta, eles são recriados aqui. "
+                    "As cores padrão do Power BI não vão na cópia: elas ficam no "
+                    "Desktop e está tudo certo."
+                )
 
 with tab_interacoes:
     # ------------------------------------------------------------------
@@ -3297,320 +3175,296 @@ with tab_interacoes:
     _tab_intro(
         "Passo 4 · opcional",
         "Botões que mostram e escondem",
-        "Clicou no botão, uma parte da página aparece ou some na hora — menu que abre, abas, janela por cima. Sem deslizar: é assim que o Power BI faz.",
+        "Clicou no botão, uma parte da página aparece ou some.",
         "escolha o tipo, veja o videozinho, marque as peças e clique em Criar.",
         "O videozinho é de exemplo. Na prévia de baixo, as peças são as da sua página de verdade.",
     )
-    with st.expander("Como isso funciona no Power BI (só se tiver curiosidade)"):
-        st.caption(
-            "Por trás, cada estado vira um bookmark: uma foto de quem aparece "
-            "e quem some. O botão chama essa foto. A ferramenta cria tudo isso "
-            "para você e não mexe nos filtros de quem está lendo."
-        )
-    try:
-        _ix_inventory = inventory(report_dir)
-        _interactions = [
-            item for item in list_interactions(report_dir)
-            if item.get("page_id") == page_id
-        ]
-    except (OSError, ValueError) as error:
-        _show_problem("Não deu para ler as interações", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
-        _ix_inventory = None
-        _interactions = []
-
-    if _ix_inventory is not None:
-        _ix_page = next(
-            (pg for pg in _ix_inventory["pages"] if pg["id"] == page_id), None
-        )
-        _ix_objects = []
-        for _obj in (_ix_page or {}).get("objects") or []:
-            if not _obj.get("document"):
-                continue
-            _annotations = {
-                item.get("name")
-                for item in (_obj["document"].get("annotations") or [])
-                if isinstance(item, dict)
-            }
-            if "studiobi:interacao-botao" in _annotations:
-                continue
-            _ix_objects.append(_obj)
-        _ix_by_id = {obj["id"]: obj for obj in _ix_objects}
-        _ix_ids = list(_ix_by_id)
-
-        def _ix_label(value: str) -> str:
-            obj = _ix_by_id[value]
-            return f"{obj['label']} · {_visual_type_label(obj['type'])}"
-
-        def _ix_backup() -> str:
-            return f" Backup: {create_backup(report_dir)}" if backup_enabled else ""
-
-        st.markdown("**1 · O que você quer que aconteça ao clicar?**")
-        _ix_kind = st.selectbox(
-            "Tipo de clique", options=list(INTERACTION_KINDS),
-            format_func=lambda value: INTERACTION_KINDS[value],
-            key="interaction_kind",
-        )
-        st.caption("Videozinho de exemplo — é isto que vai acontecer no seu relatório:")
-        st.components.v1.html(_interaction_demo_html(_ix_kind), height=410)
-        _ix_name = st.text_input(
-            "Nome para você reconhecer depois", value="", key="interaction_name",
-            placeholder="Ex.: Menu principal, Abas do resumo…",
-        )
-        st.markdown("**2 · Quais peças da sua página entram nisso?**")
-        if _ix_kind in ("abas", "passos"):
-            _ix_panels = st.multiselect(
-                "Painéis, na ordem em que vão aparecer",
-                options=_ix_ids, format_func=_ix_label,
-                key=f"interaction_panels_{_ix_kind}",
-                help="Escolha pelo menos 2. Um aparece por vez, os outros somem. Grupo leva os filhos junto.",
+    _sub_botoes, _sub_numero = st.tabs(["Botões", "Número contando"])
+    with _sub_botoes:
+        with st.expander("Como isso funciona no Power BI (só se tiver curiosidade)"):
+            st.caption(
+                "Por trás, cada estado vira um bookmark: uma foto de quem aparece "
+                "e quem some. O botão chama essa foto. A ferramenta cria tudo isso "
+                "para você e não mexe nos filtros de quem está lendo."
             )
-            _ix_labels_text = st.text_input(
-                "Nome de cada aba/passo, separado por vírgula (opcional)",
-                value="", key=f"interaction_labels_{_ix_kind}",
-                placeholder="Ex.: Resumo, Detalhe, Meta",
-            )
-        else:
-            _ix_panel = st.selectbox(
-                "Peça que vai aparecer e sumir",
-                options=_ix_ids, format_func=_ix_label,
-                key=f"interaction_panel_{_ix_kind}",
-            ) if _ix_ids else None
-            _ix_panels = [_ix_panel] if _ix_panel else []
-            _ix_labels_text = st.text_input(
-                "Texto do botão/título (opcional)",
-                value="", key=f"interaction_label_{_ix_kind}",
-                placeholder="Ex.: Abrir detalhes",
-            )
-        if st.button(
-            "Criar nesta página", type="primary",
-            key="create_interaction", disabled=not _ix_panels,
-        ):
-            try:
-                _backup_note = _ix_backup()
-                _created_ix = create_interaction(
-                    report_dir, page_id, _ix_kind, _ix_name, _ix_panels,
-                    [part.strip() for part in _ix_labels_text.split(",") if part.strip()],
-                )
-                st.session_state["flow_component_created"] = True
-                st.session_state["flow_saved_any"] = True
-                _show_success(
-                    f"Pronto: {_created_ix['name']}. Os botões já nasceram "
-                    "na página — teste na prévia aqui embaixo e, no Power BI "
-                    "Desktop, clique segurando Ctrl." + _backup_note
-                )
-                st.rerun()
-            except (OSError, ValueError) as error:
-                _show_problem("Não deu para criar a interação", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
+        try:
+            _ix_inventory = inventory(report_dir)
+            _interactions = [
+                item for item in list_interactions(report_dir)
+                if item.get("page_id") == page_id
+            ]
+        except (OSError, ValueError) as error:
+            _show_problem("Não deu para ler as interações", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
+            _ix_inventory = None
+            _interactions = []
 
-        st.divider()
-        st.markdown("**O que já existe nesta página**")
-        if not _interactions:
-            st.caption("Ainda não tem nenhum botão desses nesta página. Crie o primeiro acima — leva menos de um minuto.")
-        else:
-            for _ix in _interactions:
-                st.write(
-                    f"- **{_ix['name']}** · {_ix.get('kind_label') or _ix['kind']} · "
-                    f"peças: {', '.join(_ix.get('panel_labels') or [])} · "
-                    f"botões: {', '.join(_ix.get('button_labels') or [])}"
-                )
-            _ix_by_interaction = {item["id"]: item for item in _interactions}
-            _selected_ix_id = st.selectbox(
-                "Escolha para testar clicando na prévia",
-                options=list(_ix_by_interaction),
-                format_func=lambda value: _ix_by_interaction[value]["name"],
-                key=f"selected_interaction_{page_id}",
+        if _ix_inventory is not None:
+            _ix_page = next(
+                (pg for pg in _ix_inventory["pages"] if pg["id"] == page_id), None
             )
-            _selected_ix = _ix_by_interaction[_selected_ix_id]
-            if _ix_page is not None:
-                st.caption(
-                    "Prévia com as peças da sua página de verdade: clique nos "
-                    "botões azuis e veja aparecer e sumir, igual no relatório."
+            _ix_objects = []
+            for _obj in (_ix_page or {}).get("objects") or []:
+                if not _obj.get("document"):
+                    continue
+                _annotations = {
+                    item.get("name")
+                    for item in (_obj["document"].get("annotations") or [])
+                    if isinstance(item, dict)
+                }
+                if "studiobi:interacao-botao" in _annotations:
+                    continue
+                _ix_objects.append(_obj)
+            _ix_by_id = {obj["id"]: obj for obj in _ix_objects}
+            _ix_ids = list(_ix_by_id)
+
+            def _ix_label(value: str) -> str:
+                obj = _ix_by_id[value]
+                return f"{obj['label']} · {_visual_type_label(obj['type'])}"
+
+            def _ix_backup() -> str:
+                return f" Backup: {create_backup(report_dir)}" if backup_enabled else ""
+
+            st.markdown("**1 · O que você quer que aconteça ao clicar?**")
+            _ix_kind = st.selectbox(
+                "Tipo de clique", options=list(INTERACTION_KINDS),
+                format_func=lambda value: INTERACTION_KINDS[value],
+                key="interaction_kind",
+            )
+            st.components.v1.html(_interaction_demo_html(_ix_kind), height=410)
+            _ix_name = st.text_input(
+                "Nome para você reconhecer depois", value="", key="interaction_name",
+                placeholder="Ex.: Menu principal, Abas do resumo…",
+            )
+            st.markdown("**2 · Quais peças da sua página entram nisso?**")
+            if _ix_kind in ("abas", "passos"):
+                _ix_panels = st.multiselect(
+                    "Painéis, na ordem em que vão aparecer",
+                    options=_ix_ids, format_func=_ix_label,
+                    key=f"interaction_panels_{_ix_kind}",
+                    help="Escolha pelo menos 2. Um aparece por vez, os outros somem. Grupo leva os filhos junto.",
                 )
-                st.components.v1.html(
-                    _interaction_preview_html(_ix_page, _selected_ix),
-                    height=640,
+                _ix_labels_text = st.text_input(
+                    "Nome de cada aba/passo, separado por vírgula (opcional)",
+                    value="", key=f"interaction_labels_{_ix_kind}",
+                    placeholder="Ex.: Resumo, Detalhe, Meta",
                 )
-            with st.expander("Mudar ou excluir este botão (opcional)"):
-                _edit_name = st.text_input(
-                    "Nome", value=_selected_ix["name"],
-                    key=f"edit_ix_name_{_selected_ix_id}",
+            else:
+                _ix_panel = st.selectbox(
+                    "Peça que vai aparecer e sumir",
+                    options=_ix_ids, format_func=_ix_label,
+                    key=f"interaction_panel_{_ix_kind}",
+                ) if _ix_ids else None
+                _ix_panels = [_ix_panel] if _ix_panel else []
+                _ix_labels_text = st.text_input(
+                    "Texto do botão/título (opcional)",
+                    value="", key=f"interaction_label_{_ix_kind}",
+                    placeholder="Ex.: Abrir detalhes",
                 )
-                if _selected_ix["kind"] in ("abas", "passos"):
-                    _edit_panels = st.multiselect(
-                        "Painéis, na ordem em que vão aparecer", options=_ix_ids,
-                        default=[p for p in _selected_ix["panels"] if p in _ix_by_id],
-                        format_func=_ix_label,
-                        key=f"edit_ix_panels_{_selected_ix_id}",
+            if st.button(
+                "Criar nesta página", type="primary",
+                key="create_interaction", disabled=not _ix_panels,
+            ):
+                try:
+                    _backup_note = _ix_backup()
+                    _created_ix = create_interaction(
+                        report_dir, page_id, _ix_kind, _ix_name, _ix_panels,
+                        [part.strip() for part in _ix_labels_text.split(",") if part.strip()],
                     )
-                else:
-                    _current_panel = _selected_ix["panels"][0]
-                    _edit_panel = st.selectbox(
-                        "Peça que vai aparecer e sumir",
-                        options=_ix_ids,
-                        index=_ix_ids.index(_current_panel)
-                        if _current_panel in _ix_ids else 0,
-                        format_func=_ix_label,
-                        key=f"edit_ix_panel_{_selected_ix_id}",
+                    st.session_state["flow_component_created"] = True
+                    st.session_state["flow_saved_any"] = True
+                    _show_success(
+                        f"Pronto: {_created_ix['name']}. Os botões já nasceram "
+                        "na página — teste na prévia aqui embaixo e, no Power BI "
+                        "Desktop, clique segurando Ctrl." + _backup_note
                     )
-                    _edit_panels = [_edit_panel]
-                _edit_labels_text = st.text_input(
-                    "Nome de cada botão, separado por vírgula (opcional)",
-                    value=", ".join(_selected_ix.get("labels") or []),
-                    key=f"edit_ix_labels_{_selected_ix_id}",
+                    st.rerun()
+                except (OSError, ValueError) as error:
+                    _show_problem("Não deu para criar a interação", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
+
+            st.divider()
+            st.markdown("**O que já existe nesta página**")
+            if not _interactions:
+                st.caption("Nenhum ainda. Crie o primeiro acima.")
+            else:
+                for _ix in _interactions:
+                    st.write(
+                        f"- **{_ix['name']}** · {_ix.get('kind_label') or _ix['kind']} · "
+                        f"peças: {', '.join(_ix.get('panel_labels') or [])} · "
+                        f"botões: {', '.join(_ix.get('button_labels') or [])}"
+                    )
+                _ix_by_interaction = {item["id"]: item for item in _interactions}
+                _selected_ix_id = st.selectbox(
+                    "Escolha para testar clicando na prévia",
+                    options=list(_ix_by_interaction),
+                    format_func=lambda value: _ix_by_interaction[value]["name"],
+                    key=f"selected_interaction_{page_id}",
                 )
-                _ix_edit_cols = st.columns(2)
-                if _ix_edit_cols[0].button(
-                    "Salvar a mudança", key="update_interaction",
-                    disabled=not _edit_panels,
-                ):
-                    try:
-                        _backup_note = _ix_backup()
-                        update_interaction(
-                            report_dir, _selected_ix_id, _edit_name,
-                            _edit_panels,
-                            [part.strip() for part in _edit_labels_text.split(",")
-                             if part.strip()],
+                _selected_ix = _ix_by_interaction[_selected_ix_id]
+                if _ix_page is not None:
+                    st.caption("Teste clicando nos botões azuis:")
+                    st.components.v1.html(
+                        _interaction_preview_html(_ix_page, _selected_ix),
+                        height=640,
+                    )
+                with st.expander("Mudar ou excluir este botão (opcional)"):
+                    _edit_name = st.text_input(
+                        "Nome", value=_selected_ix["name"],
+                        key=f"edit_ix_name_{_selected_ix_id}",
+                    )
+                    if _selected_ix["kind"] in ("abas", "passos"):
+                        _edit_panels = st.multiselect(
+                            "Painéis, na ordem em que vão aparecer", options=_ix_ids,
+                            default=[p for p in _selected_ix["panels"] if p in _ix_by_id],
+                            format_func=_ix_label,
+                            key=f"edit_ix_panels_{_selected_ix_id}",
                         )
-                        _show_success("Mudança salva, sem duplicar botão." + _backup_note)
-                        st.rerun()
-                    except (OSError, ValueError) as error:
-                        _show_problem("Não deu para editar", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
-                if _ix_edit_cols[1].button(
-                    "Excluir este botão", key="delete_interaction",
-                ):
-                    try:
-                        _backup_note = _ix_backup()
-                        _msg = delete_interaction(report_dir, _selected_ix_id)
-                        _show_success(_msg + _backup_note)
-                        st.rerun()
-                    except (OSError, ValueError) as error:
-                        _show_problem("Não deu para excluir", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
-
-
-    # ------------------------------------------------------------------
-    # Número contando (DAX): o cartão conta do zero até o valor.
-    # Ele escolhe o cartão; a medida nasce pronta, sem escrever DAX.
-    # ------------------------------------------------------------------
-    st.divider()
-    st.subheader("Número contando — o cartão conta do zero até o valor")
-    st.caption(
-        "Escolha um cartão desta página. A ferramenta escreve a fórmula "
-        "pronta e você só copia e cola no Power BI Desktop: ao abrir a "
-        "página, o número conta do zero até o valor de verdade, rápido "
-        "no começo e devagar no fim."
-    )
-    _dax_cards = page_cards(_ix_page) if _ix_inventory is not None else []
-    if not _dax_cards:
-        st.caption(
-            "Esta página não tem cartão de número. Escolha outra página "
-            "na barra do lado, uma que tenha cartão, e volte aqui."
-        )
-    else:
-        _dax_by_id = {card["id"]: card for card in _dax_cards}
-        _dax_cols = st.columns([2, 2, 1, 1])
-        with _dax_cols[0]:
-            _dax_card_id = st.selectbox(
-                "Cartão desta página", options=list(_dax_by_id),
-                format_func=lambda value: _dax_by_id[value]["label"],
-                key=f"dax_card_{page_id}",
+                    else:
+                        _current_panel = _selected_ix["panels"][0]
+                        _edit_panel = st.selectbox(
+                            "Peça que vai aparecer e sumir",
+                            options=_ix_ids,
+                            index=_ix_ids.index(_current_panel)
+                            if _current_panel in _ix_ids else 0,
+                            format_func=_ix_label,
+                            key=f"edit_ix_panel_{_selected_ix_id}",
+                        )
+                        _edit_panels = [_edit_panel]
+                    _edit_labels_text = st.text_input(
+                        "Nome de cada botão, separado por vírgula (opcional)",
+                        value=", ".join(_selected_ix.get("labels") or []),
+                        key=f"edit_ix_labels_{_selected_ix_id}",
+                    )
+                    _ix_edit_cols = st.columns(2)
+                    if _ix_edit_cols[0].button(
+                        "Salvar a mudança", key="update_interaction",
+                        disabled=not _edit_panels,
+                    ):
+                        try:
+                            _backup_note = _ix_backup()
+                            update_interaction(
+                                report_dir, _selected_ix_id, _edit_name,
+                                _edit_panels,
+                                [part.strip() for part in _edit_labels_text.split(",")
+                                 if part.strip()],
+                            )
+                            _show_success("Mudança salva, sem duplicar botão." + _backup_note)
+                            st.rerun()
+                        except (OSError, ValueError) as error:
+                            _show_problem("Não deu para editar", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
+                    if _ix_edit_cols[1].button(
+                        "Excluir este botão", key="delete_interaction",
+                    ):
+                        try:
+                            _backup_note = _ix_backup()
+                            _msg = delete_interaction(report_dir, _selected_ix_id)
+                            _show_success(_msg + _backup_note)
+                            st.rerun()
+                        except (OSError, ValueError) as error:
+                            _show_problem("Não deu para excluir", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
+    with _sub_numero:
+        # ------------------------------------------------------------------
+        # Número contando (DAX): o cartão conta do zero até o valor.
+        # Ele escolhe o cartão; a medida nasce pronta, sem escrever DAX.
+        # ------------------------------------------------------------------
+        st.divider()
+        st.caption("Escolha um cartão: a fórmula nasce pronta para colar no Power BI.")
+        _dax_cards = page_cards(_ix_page) if _ix_inventory is not None else []
+        if not _dax_cards:
+            st.caption("Esta página não tem cartão. Escolha outra página na barra do lado.")
+        else:
+            _dax_by_id = {card["id"]: card for card in _dax_cards}
+            _dax_cols = st.columns([2, 2, 1, 1])
+            with _dax_cols[0]:
+                _dax_card_id = st.selectbox(
+                    "Cartão desta página", options=list(_dax_by_id),
+                    format_func=lambda value: _dax_by_id[value]["label"],
+                    key=f"dax_card_{page_id}",
+                )
+            _dax_card = _dax_by_id[_dax_card_id]
+            _dax_measures = _dax_card["measures"] or [_dax_card["label"]]
+            with _dax_cols[1]:
+                _dax_measure = st.selectbox(
+                    "Número que o cartão mostra", options=_dax_measures,
+                    key=f"dax_measure_{_dax_card_id}",
+                )
+            with _dax_cols[2]:
+                _dax_format = st.selectbox(
+                    "Como o número aparece", options=list(DAX_FORMATS),
+                    format_func=lambda value: DAX_FORMATS[value],
+                    key="dax_format",
+                )
+            with _dax_cols[3]:
+                _dax_duration = st.slider(
+                    "Tempo contando (segundos)", min_value=0.6, max_value=2.5, value=1.2,
+                    step=0.1, key="dax_duration",
+                )
+            _dax_palette = PALETTES.get(
+                st.session_state.get("palette_choice", ""), {}
             )
-        _dax_card = _dax_by_id[_dax_card_id]
-        _dax_measures = _dax_card["measures"] or [_dax_card["label"]]
-        with _dax_cols[1]:
-            _dax_measure = st.selectbox(
-                "Número que o cartão mostra", options=_dax_measures,
-                key=f"dax_measure_{_dax_card_id}",
+            _dax_default_color = (
+                _dax_palette.get("card_foreground")
+                or _dax_palette.get("foreground") or "#14245A"
             )
-        with _dax_cols[2]:
-            _dax_format = st.selectbox(
-                "Como o número aparece", options=list(DAX_FORMATS),
-                format_func=lambda value: DAX_FORMATS[value],
-                key="dax_format",
+            _dax_cols2 = st.columns([1, 1, 2])
+            with _dax_cols2[0]:
+                _dax_color = st.color_picker(
+                    "Cor do número", value=_dax_default_color,
+                    key=f"dax_color_{st.session_state.get('palette_choice', '')}",
+                )
+            with _dax_cols2[1]:
+                _dax_size = st.slider(
+                    "Tamanho do número", min_value=28, max_value=72, value=46,
+                    step=2, key="dax_size",
+                )
+            _dax_label = _dax_measure
+            _dax_name = measure_name_for(_dax_card["label"], _dax_measure)
+            _dax_text = build_count_up_dax(
+                measure_name=_dax_name,
+                measure_ref=f"[{_dax_measure}]",
+                label=_dax_label,
+                fmt=_dax_format,
+                duration=float(_dax_duration),
+                color=_dax_color,
+                label_color=_dax_palette.get("card_muted")
+                or _dax_palette.get("muted") or "#7C86AD",
+                font_size=int(_dax_size),
+                font_family=_dax_palette.get("number_font", "Segoe UI")
+                .replace(" Bold", "").replace(" Semibold", ""),
             )
-        with _dax_cols[3]:
-            _dax_duration = st.slider(
-                "Tempo contando (segundos)", min_value=0.6, max_value=2.5, value=1.2,
-                step=0.1, key="dax_duration",
+            with _dax_cols2[2]:
+                st.caption("Prévia (valor de exemplo):")
+                st.components.v1.html(
+                    _count_up_preview_html(
+                        _dax_format, float(_dax_duration), _dax_color,
+                        _dax_label, int(_dax_size),
+                        _dax_palette.get("surface", "#FFFFFF"),
+                        _dax_palette.get("card_muted")
+                        or _dax_palette.get("muted") or "#7C86AD",
+                    ),
+                    height=230,
+                )
+            st.markdown(f"**Fórmula pronta para colar: {_dax_name}**")
+            st.code(_dax_text, language="sql")
+            st.download_button(
+                "Guardar a fórmula num arquivo",
+                data=_dax_text.encode("utf-8"),
+                file_name=f"{_dax_name}.dax",
+                mime="text/plain",
+                key="download_dax_countup",
+                on_click="ignore",
+                help="Se preferir copiar na hora, o botão de copiar fica no canto do bloco acima.",
             )
-        _dax_palette = PALETTES.get(
-            st.session_state.get("palette_choice", ""), {}
-        )
-        _dax_default_color = (
-            _dax_palette.get("card_foreground")
-            or _dax_palette.get("foreground") or "#14245A"
-        )
-        _dax_cols2 = st.columns([1, 1, 2])
-        with _dax_cols2[0]:
-            _dax_color = st.color_picker(
-                "Cor do número", value=_dax_default_color,
-                key=f"dax_color_{st.session_state.get('palette_choice', '')}",
+            st.markdown(
+                "**Onde colar:** 1. Botão direito na tabela do número → **Nova medida** → cole. "
+                "2. **Ferramentas de medida → Categoria de dados = URL da imagem**. "
+                "3. Arraste a medida para um cartão."
             )
-        with _dax_cols2[1]:
-            _dax_size = st.slider(
-                "Tamanho do número", min_value=28, max_value=72, value=46,
-                step=2, key="dax_size",
-            )
-        _dax_label = _dax_measure
-        _dax_name = measure_name_for(_dax_card["label"], _dax_measure)
-        _dax_text = build_count_up_dax(
-            measure_name=_dax_name,
-            measure_ref=f"[{_dax_measure}]",
-            label=_dax_label,
-            fmt=_dax_format,
-            duration=float(_dax_duration),
-            color=_dax_color,
-            label_color=_dax_palette.get("card_muted")
-            or _dax_palette.get("muted") or "#7C86AD",
-            font_size=int(_dax_size),
-            font_family=_dax_palette.get("number_font", "Segoe UI")
-            .replace(" Bold", "").replace(" Semibold", ""),
-        )
-        with _dax_cols2[2]:
-            st.caption("Prévia do efeito, com valor de exemplo. No relatório conta até o seu número de verdade:")
-            st.components.v1.html(
-                _count_up_preview_html(
-                    _dax_format, float(_dax_duration), _dax_color,
-                    _dax_label, int(_dax_size),
-                    _dax_palette.get("surface", "#FFFFFF"),
-                    _dax_palette.get("card_muted")
-                    or _dax_palette.get("muted") or "#7C86AD",
-                ),
-                height=230,
-            )
-        st.markdown(f"**Fórmula pronta para colar: {_dax_name}**")
-        st.caption("Você não precisa entender nem mudar nada aqui. Passe o mouse no canto do bloco para copiar.")
-        st.code(_dax_text, language="sql")
-        st.download_button(
-            "Guardar a fórmula num arquivo",
-            data=_dax_text.encode("utf-8"),
-            file_name=f"{_dax_name}.dax",
-            mime="text/plain",
-            key="download_dax_countup",
-            on_click="ignore",
-            help="Se preferir copiar na hora, o botão de copiar fica no canto do bloco acima.",
-        )
-        st.markdown(
-            "**Onde colar, em 3 passos:**\n"
-            "1. No Power BI Desktop, clique com o botão direito na tabela "
-            "desse número e escolha **Nova medida**. Apague o texto que "
-            "aparecer e cole a fórmula inteira.\n"
-            "2. Com ela escolhida, em **Ferramentas de medida**, ponha "
-            "**Categoria de dados = URL da imagem**. Isso só avisa o Power BI "
-            "que a fórmula devolve um desenho animado.\n"
-            "3. Arraste essa medida nova para um cartão. Ao abrir a página, "
-            "o número conta do zero até o valor de verdade."
-        )
-        st.caption(
-            "Por enquanto é copiar e colar, como nos 3 passos acima: quem "
-            "confirma a tabela certa é o Power BI Desktop, então a ferramenta "
-            "não grava a fórmula sozinha no seu modelo."
-        )
 
 with tab_json:
     _tab_intro(
         "Quando precisar",
         "Cópia completa do relatório",
-        "Baixe um arquivo só com tudo: páginas, gráficos de qualquer tipo, botões, cores e imagens. Serve para guardar, mandar para alguém ou trazer de volta depois.",
+        "Um arquivo só com tudo do relatório, para guardar ou trazer de volta.",
         "clique em Baixar a cópia completa. Para voltar a uma cópia antiga, escolha o arquivo e clique em Trazer de volta.",
         "A cópia é do seu projeto de verdade, do jeito que ele está agora — inclusive o rascunho da página aberta.",
     )
@@ -3628,18 +3482,15 @@ with tab_json:
             "Confira se o projeto está completo e tente de novo. Nada foi gravado.",
         )
     if _complete_json is not None:
-        _show_success(
-            "Cópia pronta para baixar: "
-            f"{_complete_counts.get('pages', 0)} "
-            f"{'página' if _complete_counts.get('pages', 0) == 1 else 'páginas'}, "
+        st.caption(
+            f"Pronta: {_complete_counts.get('pages', 0)} página(s), "
             f"{_complete_counts.get('objects', 0)} peças, "
-            f"{_complete_counts.get('bookmarks', 0)} botões de mostrar/esconder e "
-            f"{_complete_counts.get('resources', 0)} imagens/fundos, tudo dentro do arquivo."
+            f"{_complete_counts.get('resources', 0)} imagens/fundos — tudo no arquivo."
         )
     _complete_cols = st.columns([1, 1.5, 1])
     with _complete_cols[1]:
         _complete_upload = st.file_uploader(
-            "Ou escolha uma cópia antiga para trazer de volta",
+            "Cópia antiga para trazer de volta",
             type=["json"],
             key="complete_json_upload",
             max_upload_size=50,
@@ -3684,12 +3535,7 @@ with tab_json:
                     "Confira se o arquivo é a cópia completa baixada aqui e tente de novo.",
                 )
     if _complete_upload is not None:
-        st.warning(
-            "Atenção antes de trazer de volta: o relatório fica do jeito da "
-            "cópia escolhida. Peça que não estiver na cópia sai do projeto. "
-            "A cópia de segurança de agora é guardada antes, se a opção "
-            "estiver ligada na barra do lado."
-        )
+        st.warning("Trazer de volta deixa o relatório do jeito da cópia. Peça fora da cópia sai.")
     with st.expander("Detalhes técnicos da cópia"):
         st.caption(
             "O arquivo é um JSON completo do relatório: páginas, peças de "
