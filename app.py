@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import json
 import math
@@ -35,7 +36,11 @@ from objects_workbench import (
     edit_object,
     edit_page,
     inventory,
+    list_uploaded_svgs,
     parse_complete_document,
+    place_svg_image,
+    upload_svg,
+    validate_svg,
 )
 from layout_workbench import (
     CANVAS_HEIGHT,
@@ -97,6 +102,19 @@ _VISUAL_TYPE_LABELS = {
 
 def _visual_type_label(visual_type: str) -> str:
     return _VISUAL_TYPE_LABELS.get(visual_type, visual_type)
+
+
+def _svg_preview_html(svg_text: str, height: int = 180) -> str:
+    """Prévia do desenho colado, em fundo escuro para o neon aparecer."""
+    encoded = base64.b64encode(svg_text.encode("utf-8")).decode("ascii")
+    return (
+        '<div style="background:#10131f;border:1px solid #2b3350;'
+        'border-radius:14px;padding:14px;display:flex;'
+        'align-items:center;justify-content:center;min-height:120px">'
+        f'<img alt="Prévia do SVG" src="data:image/svg+xml;base64,{encoded}" '
+        f'style="max-width:100%;max-height:{height}px;object-fit:contain">'
+        "</div>"
+    )
 
 
 def _position_map(
@@ -2161,6 +2179,152 @@ with tab_objetos:
                 st.rerun()
             except (OSError, ValueError) as error:
                 st.error(f"Não foi possível criar o componente: {error}")
+
+        st.markdown("**Colar SVG** — desenho que outra IA fez para você")
+        st.caption(
+            "Peça o desenho para a outra IA (logo da empresa, ícone, "
+            "verde neon, fundo do seu jeito), cole o código aqui, confira "
+            "a prévia e suba. Ele entra no projeto e você arrasta e "
+            "redimensiona no canvas como qualquer objeto."
+        )
+        _svg_flash = st.session_state.pop("svg_flash", None)
+        if _svg_flash:
+            st.success(_svg_flash)
+        _svg_cols = st.columns([1, 1])
+        _svg_name = _svg_cols[0].text_input(
+            "Nome do desenho", value="Logo", key="svg_name",
+            help="Vira o nome do arquivo no projeto, ex.: Logo.svg.",
+        )
+        _svg_page_options = [pg["id"] for pg in _inventory["pages"]]
+        _svg_page_names = {pg["id"]: pg["name"] for pg in _inventory["pages"]}
+        _svg_page = _svg_cols[1].selectbox(
+            "Página onde entra",
+            options=_svg_page_options,
+            index=_svg_page_options.index(page_id)
+            if page_id in _svg_page_options else 0,
+            format_func=lambda value: _svg_page_names.get(value, value),
+            key="svg_page",
+        )
+        _svg_text = st.text_area(
+            "Cole o código SVG aqui",
+            value="",
+            height=180,
+            key="svg_text",
+            placeholder='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 160">…</svg>',
+        )
+        _svg_checked = None
+        if _svg_text.strip():
+            try:
+                _svg_checked = validate_svg(_svg_text)
+            except ValueError as error:
+                st.error(str(error))
+            else:
+                _preview_cols = st.columns([1, 1])
+                with _preview_cols[0]:
+                    st.markdown(
+                        _svg_preview_html(_svg_checked["svg"]),
+                        unsafe_allow_html=True,
+                    )
+                with _preview_cols[1]:
+                    st.success(
+                        "Desenho conferido: é SVG, sem script e sem "
+                        "link para fora."
+                    )
+                    st.caption(
+                        f"Tamanho do desenho: "
+                        f"{_svg_checked['width']:g} × "
+                        f"{_svg_checked['height']:g} · "
+                        f"{_svg_checked['size']} bytes."
+                    )
+                    if _svg_checked["width"]:
+                        _suggested_h = (
+                            260 * _svg_checked["height"]
+                            / _svg_checked["width"]
+                        )
+                        st.caption(
+                            "Para não deformar com 260 de largura, "
+                            f"use altura perto de {_suggested_h:.0f}."
+                        )
+        _svg_pos_cols = st.columns(4)
+        _svg_x = _svg_pos_cols[0].number_input(
+            "X inicial (px)", min_value=0, value=40, key="svg_x")
+        _svg_y = _svg_pos_cols[1].number_input(
+            "Y inicial (px)", min_value=0, value=40, key="svg_y")
+        _svg_w = _svg_pos_cols[2].number_input(
+            "Largura (px)", min_value=1, value=260, key="svg_w")
+        _svg_h = _svg_pos_cols[3].number_input(
+            "Altura (px)", min_value=1, value=160, key="svg_h")
+        if st.button(
+            "Subir e colocar na página",
+            type="primary",
+            key="upload_svg",
+            disabled=_svg_checked is None,
+        ):
+            try:
+                _svg_backup = (
+                    f" Backup: {create_backup(report_dir)}"
+                    if backup_enabled else ""
+                )
+                _uploaded = upload_svg(
+                    report_dir, _svg_page, _svg_text,
+                    name=_svg_name,
+                    x=float(_svg_x), y=float(_svg_y),
+                    width=float(_svg_w), height=float(_svg_h),
+                )
+                st.session_state["svg_flash"] = (
+                    f"SVG {_uploaded['file_name']} subiu e entrou na "
+                    f"página {_svg_page_names.get(_svg_page, _svg_page)}. "
+                    "Arraste e redimensione na aba Layout."
+                    + _svg_backup
+                )
+                st.rerun()
+            except (OSError, ValueError) as error:
+                st.error(f"Não foi possível subir o SVG: {error}")
+
+        _uploaded_svgs = list_uploaded_svgs(report_dir)
+        if _uploaded_svgs:
+            st.markdown("**SVGs já subidos** — reaproveite sem colar de novo")
+            st.caption(
+                "Colocar usa a página, posição e tamanho escolhidos "
+                "acima. Serve para levar o mesmo logo para outra página."
+            )
+            _svg_grid = st.columns(4)
+            for _index, _entry in enumerate(_uploaded_svgs):
+                with _svg_grid[_index % 4]:
+                    if _entry.get("svg"):
+                        st.markdown(
+                            _svg_preview_html(_entry["svg"], height=90),
+                            unsafe_allow_html=True,
+                        )
+                    st.caption(
+                        f"{_entry['name']}"
+                        + (f" · {_entry['size']} bytes"
+                           if _entry.get("size") is not None else "")
+                    )
+                    if _entry.get("diagnostic"):
+                        st.warning(_entry["diagnostic"])
+                    elif st.button(
+                        "Colocar nesta página",
+                        key=f"place_svg_{_index}",
+                    ):
+                        try:
+                            _svg_backup = (
+                                f" Backup: {create_backup(report_dir)}"
+                                if backup_enabled else ""
+                            )
+                            place_svg_image(
+                                report_dir, _svg_page, _entry["name"],
+                                x=float(_svg_x), y=float(_svg_y),
+                                width=float(_svg_w), height=float(_svg_h),
+                            )
+                            st.session_state["svg_flash"] = (
+                                f"{_entry['name']} entrou na página "
+                                f"{_svg_page_names.get(_svg_page, _svg_page)}."
+                                + _svg_backup
+                            )
+                            st.rerun()
+                        except (OSError, ValueError) as error:
+                            st.error(f"Não foi possível colocar: {error}")
 
         with st.expander("Bookmarks, página, tema e recursos"):
             st.markdown("**Bookmarks**")

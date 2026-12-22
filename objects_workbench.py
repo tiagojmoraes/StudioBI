@@ -33,7 +33,9 @@ import json
 import mimetypes
 import re
 import shutil
+import unicodedata
 import uuid
+import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -1560,6 +1562,376 @@ def create_object(
             "action_type": action_type, "action_target": action_target,
         })
     return object_id
+
+
+# --- Colar SVG ------------------------------------------------------
+# Lugarzinho para colar o código SVG que outra IA gerou (logo da
+# empresa, ícone, desenho): valida, sobe como recurso registrado e
+# coloca o objeto de imagem na página. SVG é desenho feito de
+# código, então antes de gravar conferimos que é desenho mesmo —
+# nada de script, evento de clique ou link para fora do projeto.
+_SVG_FORBIDDEN_TAGS = {
+    "script", "foreignobject", "iframe", "object", "embed", "link",
+    "meta", "base", "form", "input",
+}
+_SVG_MAX_BYTES = 5 * 1024 * 1024
+# Fundo que a própria ferramenta gera; não é desenho que ele subiu.
+_SVG_TOOL_BACKGROUNDS = {"fundoexecutivo.svg"}
+
+
+def _svg_local_name(tag: Any) -> str:
+    return str(tag).rsplit("}", 1)[-1].rsplit(":", 1)[-1].casefold()
+
+
+def _svg_length(value: Any) -> float | None:
+    """Comprimento SVG (260, 260px, 20mm...) em px; % não resolve."""
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(
+        r"\s*([0-9]*\.?[0-9]+)\s*(px|pt|pc|mm|cm|in)?\s*", value
+    )
+    if not match:
+        return None
+    number = float(match.group(1))
+    factor = {
+        None: 1.0, "px": 1.0, "pt": 96 / 72, "pc": 16.0,
+        "mm": 96 / 25.4, "cm": 96 / 2.54, "in": 96.0,
+    }[match.group(2)]
+    return number * factor
+
+
+def _svg_reference_problem(value: str) -> str | None:
+    """None se a referência é interna; senão, o que foi achado."""
+    target = value.strip()
+    if not target or target.startswith("#"):
+        return None
+    if re.match(r"data:image/(png|jpe?g|gif|webp|svg\+xml)[;,]", target, re.I):
+        return None
+    return f"link para fora do desenho: {target[:80]}"
+
+
+def validate_svg(svg_text: str) -> dict[str, Any]:
+    """Valida o SVG colado e devolve o desenho pronto para gravar.
+
+    Aceita com ou sem declaração XML. Recusa (ValueError dizendo o
+    que achou) script, evento, link externo e o que não for SVG.
+    viewBox ausente é inferido de width/height (ou 300x150) e
+    gravado no desenho, junto do xmlns se faltar.
+    """
+    if not isinstance(svg_text, str) or not svg_text.strip():
+        raise ValueError("Cole o código SVG na caixa para eu conferir.")
+    text = svg_text.strip().lstrip("\ufeff")
+    if len(text.encode("utf-8")) > _SVG_MAX_BYTES:
+        raise ValueError("Esse SVG passa de 5 MB — grande demais para subir.")
+    problems: list[str] = []
+    if re.search(r"<!DOCTYPE|<!ENTITY", text, re.I):
+        problems.append("declaração DOCTYPE/ENTITY (não é desenho, é risco)")
+    if re.search(r"<\?xml-stylesheet", text, re.I):
+        problems.append("folha de estilo externa (xml-stylesheet)")
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as error:
+        raise ValueError(
+            f"Isso não é um SVG válido: o código não fecha direito ({error})."
+        ) from error
+    if _svg_local_name(root.tag) != "svg":
+        raise ValueError(
+            "Isso não é um SVG: o código precisa começar com <svg ...> "
+            f"e o que veio começa com <{_svg_local_name(root.tag)}>.",
+        )
+    for element in root.iter():
+        tag = _svg_local_name(element.tag)
+        if tag in _SVG_FORBIDDEN_TAGS:
+            problems.append(f"elemento <{tag}> dentro do desenho")
+        for attr, value in element.attrib.items():
+            name = _svg_local_name(attr)
+            if name.startswith("on") and len(name) > 2:
+                problems.append(f"evento {name} em <{tag}>")
+            if name in ("href", "src"):
+                problem = _svg_reference_problem(str(value))
+                if problem:
+                    problems.append(problem)
+            if name == "style":
+                for target in re.findall(r"url\(\s*['\"]?([^'\")]+)", str(value)):
+                    problem = _svg_reference_problem(target)
+                    if problem:
+                        problems.append(problem)
+                if re.search(r"expression\s*\(|javascript:", str(value), re.I):
+                    problems.append(f"código escondido no estilo de <{tag}>")
+        if tag == "style" and element.text:
+            if re.search(r"@import", element.text, re.I):
+                problems.append("importação de estilo externo (@import)")
+            for target in re.findall(r"url\(\s*['\"]?([^'\")]+)", element.text):
+                problem = _svg_reference_problem(target)
+                if problem:
+                    problems.append(problem)
+    if problems:
+        unique = list(dict.fromkeys(problems))
+        raise ValueError(
+            "Não subi esse SVG porque achei: " + "; ".join(unique[:6])
+            + ". Peça para a IA gerar só o desenho, sem script nem link."
+        )
+
+    width = _svg_length(root.get("width"))
+    height = _svg_length(root.get("height"))
+    view_box = None
+    raw_view_box = root.get("viewBox") or root.get("viewbox")
+    if isinstance(raw_view_box, str):
+        numbers: list[float] = []
+        if re.fullmatch(r"[\d\s,.\-+eE]+", raw_view_box.strip()):
+            try:
+                numbers = [
+                    float(part)
+                    for part in re.split(r"[\s,]+", raw_view_box.strip())
+                    if part
+                ]
+            except ValueError:
+                numbers = []
+        if (
+            len(numbers) == 4
+            and all(number == number and abs(number) != float("inf")
+                    for number in numbers)
+            and numbers[2] > 0 and numbers[3] > 0
+        ):
+            view_box = numbers
+    if view_box is None:
+        view_box = [0.0, 0.0, width or 300.0, height or 150.0]
+    if width is None:
+        width = view_box[2]
+    if height is None:
+        height = view_box[3]
+
+    # Grava xmlns/viewBox que faltarem, sem reescrever o desenho dele.
+    opening = re.search(r"<svg\b[^>]*>", text, re.I)
+    if opening:
+        tag_text = opening.group(0)
+        additions = ""
+        if not re.search(r"\bxmlns\s*=", tag_text):
+            additions += ' xmlns="http://www.w3.org/2000/svg"'
+        if not re.search(r"\bviewBox\s*=", tag_text):
+            additions += (
+                f' viewBox="{view_box[0]:g} {view_box[1]:g} '
+                f'{view_box[2]:g} {view_box[3]:g}"'
+            )
+        if additions:
+            if tag_text.endswith("/>"):
+                new_tag = tag_text[:-2].rstrip() + additions + "/>"
+            else:
+                new_tag = tag_text[:-1].rstrip() + additions + ">"
+            text = text[:opening.start()] + new_tag + text[opening.end():]
+    return {
+        "svg": text,
+        "width": width,
+        "height": height,
+        "view_box": view_box,
+        "size": len(text.encode("utf-8")),
+    }
+
+
+def _svg_file_name(name: str) -> str:
+    """Nome que ele deu -> arquivo seguro (Logo da Empresa.svg)."""
+    raw = str(name or "").strip()
+    if raw.casefold().endswith(".svg"):
+        raw = raw[:-4]
+    slug = unicodedata.normalize("NFKD", raw)
+    slug = slug.encode("ascii", "ignore").decode("ascii")
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "-", slug).strip("-_")
+    return f"{slug or 'Desenho'}.svg"
+
+
+def _register_resource(report_dir: Path, file_name: str) -> None:
+    """Registra o arquivo em report.json como imagem do projeto."""
+    report_path = report_dir / "definition" / "report.json"
+    report: dict[str, Any] = {}
+    if report_path.is_file():
+        report = _read_json(report_path)
+    packages = report.setdefault("resourcePackages", [])
+    if not isinstance(packages, list):
+        packages = []
+        report["resourcePackages"] = packages
+    package = next(
+        (entry for entry in packages
+         if isinstance(entry, dict) and entry.get("name") == "RegisteredResources"),
+        None,
+    )
+    if package is None:
+        package = {
+            "name": "RegisteredResources",
+            "type": "RegisteredResources",
+            "items": [],
+        }
+        packages.append(package)
+    items = package.setdefault("items", [])
+    item = next(
+        (entry for entry in items
+         if isinstance(entry, dict) and entry.get("path") == file_name),
+        None,
+    )
+    entry_data = {"name": file_name, "path": file_name, "type": "Image"}
+    if item is None:
+        items.append(entry_data)
+    else:
+        item.update(entry_data)
+    _write_json(report_path, report)
+
+
+def place_svg_image(
+    report_dir: Path,
+    page_id: str,
+    file_name: str,
+    *,
+    x: float = 40,
+    y: float = 40,
+    width: float = 260,
+    height: float = 160,
+) -> str:
+    """Coloca um SVG já subido na página, como objeto de imagem."""
+    report_dir = report_dir.expanduser().resolve()
+    page_folder = report_dir / "definition" / "pages" / _safe_name(page_id, "página")
+    if not (page_folder / "page.json").is_file():
+        raise FileNotFoundError(f"Página não encontrada: {page_id}")
+    resource = (
+        report_dir / "StaticResources" / "RegisteredResources" / file_name
+    )
+    if not resource.is_file():
+        raise FileNotFoundError(f"SVG não encontrado no projeto: {file_name}")
+    if width <= 0 or height <= 0:
+        raise ValueError("Largura e altura precisam ser maiores que zero.")
+    data = inventory(report_dir)
+    page = next((p for p in data["pages"] if p["id"] == page_id), None)
+    max_z = max(
+        [(obj.get("position") or {}).get("z") or 0
+         for obj in (page or {}).get("objects") or []],
+        default=0,
+    )
+    object_id = _new_id(report_dir, "studiobi")
+    label = PurePosixPath(file_name).stem
+    objects: dict[str, Any] = {}
+    _set_props(objects, "general", {
+        "imageUrl": {
+            "expr": {
+                "ResourcePackageItem": {
+                    "PackageName": "RegisteredResources",
+                    "PackageType": 1,
+                    "ItemName": file_name,
+                }
+            }
+        }
+    })
+    document: dict[str, Any] = {
+        "$schema": _schema_of(report_dir),
+        "name": object_id,
+        "position": {
+            "x": float(x), "y": float(y), "z": int(max_z) + 1000,
+            "width": float(width), "height": float(height),
+            "tabOrder": int(max_z) + 1000,
+        },
+        "annotations": [
+            {"name": "studiobi:componente", "value": "image"},
+            {"name": "studiobi:svg", "value": file_name},
+        ],
+        "visual": {
+            "visualType": "image",
+            "objects": objects,
+            "visualContainerObjects": {
+                "title": [{"properties": {
+                    "show": _literal("false"),
+                    "text": _literal(f"'{label}'"),
+                }}],
+                "visualHeader": [{"properties": {
+                    "show": _literal("false"),
+                }}],
+            },
+        },
+    }
+    _write_json(_visual_path(report_dir, page_id, object_id), document)
+    return object_id
+
+
+def upload_svg(
+    report_dir: Path,
+    page_id: str,
+    svg_text: str,
+    *,
+    name: str = "Desenho",
+    x: float = 40,
+    y: float = 40,
+    width: float = 260,
+    height: float = 160,
+) -> dict[str, Any]:
+    """Sobe o SVG colado e já coloca o objeto na página escolhida.
+
+    Valida antes de gravar qualquer coisa. Mesmo nome com desenho
+    diferente ganha sufixo, para não trocar o desenho de objeto que
+    já usa o arquivo antigo.
+    """
+    checked = validate_svg(svg_text)
+    report_dir = report_dir.expanduser().resolve()
+    page_folder = report_dir / "definition" / "pages" / _safe_name(page_id, "página")
+    if not (page_folder / "page.json").is_file():
+        raise FileNotFoundError(f"Página não encontrada: {page_id}")
+    resources_dir = report_dir / "StaticResources" / "RegisteredResources"
+    resources_dir.mkdir(parents=True, exist_ok=True)
+    file_name = _svg_file_name(name)
+    target = resources_dir / file_name
+    counter = 2
+    while target.is_file() and target.read_text(
+        encoding="utf-8-sig", errors="replace"
+    ).strip() != checked["svg"]:
+        stem = PurePosixPath(_svg_file_name(name)).stem
+        file_name = f"{stem}-{counter}.svg"
+        target = resources_dir / file_name
+        counter += 1
+    target.write_text(checked["svg"], encoding="utf-8")
+    _register_resource(report_dir, file_name)
+    object_id = place_svg_image(
+        report_dir, page_id, file_name,
+        x=x, y=y, width=width, height=height,
+    )
+    return {
+        "file_name": file_name,
+        "object_id": object_id,
+        "page_id": page_id,
+        "size": checked["size"],
+        "width": checked["width"],
+        "height": checked["height"],
+    }
+
+
+def list_uploaded_svgs(report_dir: Path) -> list[dict[str, Any]]:
+    """SVGs já no projeto, para reaproveitar sem colar de novo."""
+    report_dir = report_dir.expanduser().resolve()
+    data = inventory(report_dir)
+    uploaded: list[dict[str, Any]] = []
+    for resource in data["resources"]:
+        name = str(resource.get("name") or "")
+        if (
+            not name.casefold().endswith(".svg")
+            or name.casefold() in _SVG_TOOL_BACKGROUNDS
+            or not resource.get("file_present")
+            or resource.get("package") != "RegisteredResources"
+        ):
+            continue
+        path = report_dir / str(resource["path"])
+        entry: dict[str, Any] = {
+            "name": name,
+            "path": resource["path"],
+            "size": resource.get("size"),
+            "registered": bool(resource.get("registered")),
+            "svg": None,
+            "diagnostic": None,
+        }
+        try:
+            checked = validate_svg(path.read_text(encoding="utf-8-sig"))
+            entry.update({
+                "svg": checked["svg"],
+                "width": checked["width"],
+                "height": checked["height"],
+            })
+        except (OSError, ValueError) as error:
+            entry["diagnostic"] = str(error)
+        uploaded.append(entry)
+    return uploaded
 
 
 def duplicate_object(report_dir: Path, page_id: str, object_id: str) -> str:
