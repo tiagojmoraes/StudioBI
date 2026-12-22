@@ -95,6 +95,11 @@ def _literal(value: str) -> dict[str, Any]:
     return {"expr": {"Literal": {"Value": value}}}
 
 
+def _literal_text(value: str) -> dict[str, Any]:
+    """Literal de texto DAX/PBIR, com apóstrofo dobrado."""
+    return _literal("'" + value.replace("'", "''") + "'")
+
+
 def _literal_color(color: str) -> dict[str, Any]:
     if not _COLOR_RE.fullmatch(color):
         raise ValueError(f"Cor inválida (use #RRGGBB): {color}")
@@ -168,6 +173,37 @@ def visual_text(document: dict[str, Any]) -> str:
     container = visual.get("visualContainerObjects") or {}
     title = _unliteral(_props(container, "title").get("text"))
     return title if isinstance(title, str) else ""
+
+
+def visual_title(document: dict[str, Any]) -> str:
+    """Título gravado no quadro (visualContainerObjects.title.text)."""
+    visual = document.get("visual") or {}
+    container = visual.get("visualContainerObjects") or {}
+    title = _unliteral(_props(container, "title").get("text"))
+    return title if isinstance(title, str) else ""
+
+
+def visual_name(document: dict[str, Any], fallback: str) -> str:
+    """Nome que a pessoa vê, sem tocar no nome interno/ID.
+
+    Grupo usa displayName; texto/botão/forma usam o texto escrito;
+    os demais quadros usam o título. Sem título gravado, cai no
+    resumo dos campos — é esse texto que renomear substitui pelo
+    título de verdade.
+    """
+    group = document.get("visualGroup")
+    if isinstance(group, dict) and group.get("displayName"):
+        return str(group["displayName"])
+    visual = document.get("visual") or {}
+    visual_type = str(visual.get("visualType") or "")
+    if visual_type in ("textbox", "actionButton", "basicShape", "shape"):
+        text = visual_text(document)
+        if text:
+            return text
+    title = visual_title(document)
+    if title:
+        return title
+    return _visual_label(document, fallback)
 
 
 def visual_action(document: dict[str, Any]) -> dict[str, Any] | None:
@@ -333,6 +369,8 @@ def inventory(report_dir: Path) -> dict[str, Any]:
                 "folder": visual_folder.name,
                 "type": visual_type,
                 "label": _visual_label(document, visual_folder.name),
+                "name": visual_name(document, visual_folder.name),
+                "title": visual_title(document),
                 "text": visual_text(document),
                 "known": visual_type in KNOWN_TYPES,
                 "parent_group": document.get("parentGroupName"),
@@ -1039,6 +1077,223 @@ def _visual_path(report_dir: Path, page_id: str, object_id: str) -> Path:
     )
 
 
+def rename_entries(report_dir: Path) -> list[dict[str, Any]]:
+    """Lista corrida de tudo que tem nome visível, para renomear.
+
+    Páginas, peças de todas as páginas (grupo e filhos incluídos) e
+    botões de mostrar/esconder. O nome interno/ID vai junto só para
+    a ferramenta saber onde gravar; renomear nunca muda esse código,
+    então botão, interação e referência continuam ligados.
+    """
+    data = inventory(report_dir)
+    page_names = {page["id"]: page["name"] for page in data["pages"]}
+    entries: list[dict[str, Any]] = []
+    for page in data["pages"]:
+        entries.append({
+            "key": f"page:{page['id']}",
+            "kind": "page",
+            "page_id": page["id"],
+            "page_name": page["name"],
+            "id": page["id"],
+            "type": "page",
+            "name": page["name"],
+            "editable": page.get("document") is not None,
+            "diagnostic": "; ".join(page.get("diagnostics") or []),
+            "position": None,
+            "is_hidden": page.get("visibility") == "HiddenInViewMode",
+            "parent_group": None,
+        })
+        for obj in page["objects"]:
+            entries.append({
+                "key": f"object:{page['id']}:{obj['id']}",
+                "kind": "object",
+                "page_id": page["id"],
+                "page_name": page["name"],
+                "id": obj["id"],
+                "type": obj["type"],
+                "name": obj.get("name") or obj["label"],
+                "editable": obj.get("document") is not None,
+                "diagnostic": obj.get("diagnostic") or "",
+                "position": obj.get("position"),
+                "is_hidden": bool(obj.get("is_hidden")),
+                "parent_group": obj.get("parent_group"),
+                "action": obj.get("action"),
+            })
+    for bookmark in data["bookmarks"]:
+        document = bookmark.get("document") or {}
+        state = document.get("explorationState") or {}
+        active = state.get("activeSection")
+        entries.append({
+            "key": f"bookmark:{bookmark['id']}",
+            "kind": "bookmark",
+            "page_id": active if isinstance(active, str) else "",
+            "page_name": page_names.get(active, "") if isinstance(active, str) else "",
+            "id": bookmark["id"],
+            "type": "bookmark",
+            "name": bookmark["label"],
+            "editable": bookmark.get("document") is not None,
+            "diagnostic": bookmark.get("diagnostic") or "",
+            "position": None,
+            "is_hidden": False,
+            "parent_group": None,
+        })
+    return entries
+
+
+def _apply_visible_name(document: dict[str, Any], new_name: str) -> None:
+    """Grava o nome onde o Power BI guarda o nome visível."""
+    group = document.get("visualGroup")
+    if isinstance(group, dict):
+        group["displayName"] = new_name
+        return
+    visual = document.setdefault("visual", {})
+    visual_type = str(visual.get("visualType") or "")
+    objects = visual.setdefault("objects", {})
+    if visual_type == "textbox":
+        general = _props(objects, "general")
+        paragraphs = general.get("paragraphs")
+        if isinstance(paragraphs, list) and paragraphs:
+            first_run = None
+            for paragraph in paragraphs:
+                if not isinstance(paragraph, dict):
+                    continue
+                for run in paragraph.get("textRuns") or []:
+                    if isinstance(run, dict):
+                        if first_run is None:
+                            first_run = run
+                        else:
+                            run["value"] = ""
+            if first_run is not None:
+                first_run["value"] = new_name
+                return
+        _set_props(objects, "general", {
+            "paragraphs": [{
+                "textRuns": [{
+                    "value": new_name,
+                    "textStyle": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": "18pt",
+                        "color": "#14245A",
+                    },
+                }],
+                "horizontalTextAlignment": "left",
+            }]
+        })
+        return
+    if visual_type in ("actionButton", "basicShape", "shape"):
+        _set_props(objects, "text", {
+            "show": _literal("true"),
+            "text": _literal_text(new_name),
+        })
+        return
+    container = visual.setdefault("visualContainerObjects", {})
+    current = _props(container, "title")
+    show = _unliteral(current.get("show"))
+    # Imagem nomeada não ganha título desenhado por cima dela: o
+    # nome fica guardado e aparece nas listas do Power BI.
+    if visual_type == "image" and show is None:
+        show = False
+    _set_props(container, "title", {
+        "show": _literal("true" if show is not False else "false"),
+        "text": _literal_text(new_name),
+    })
+
+
+def rename_many(
+    report_dir: Path, changes: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Renomeia vários elementos de uma vez, validando tudo antes.
+
+    Nome vazio ou repetido (na mesma página, entre páginas ou entre
+    botões de mostrar/esconder) recusa o lote inteiro sem gravar
+    nada. Só o nome visível muda: código interno, arquivo e
+    referência de botão/interação ficam como estão.
+    """
+    report_dir = report_dir.expanduser().resolve()
+    entries = {entry["key"]: entry for entry in rename_entries(report_dir)}
+    wanted: dict[str, str] = {}
+    for change in changes:
+        key = str(change.get("key") or "")
+        entry = entries.get(key)
+        if entry is None:
+            raise ValueError("Um dos elementos da lista não existe mais. Atualize a página e tente de novo.")
+        if not entry["editable"]:
+            raise ValueError(
+                f"“{entry['name']}” não dá para renomear por aqui: "
+                "o arquivo dele está incompleto. Nada foi gravado."
+            )
+        new_name = str(change.get("name") or "").strip()
+        if not new_name:
+            raise ValueError(
+                f"O nome de “{entry['name']}” ficou vazio. "
+                "Escreva um nome ou volte ao nome atual. Nada foi gravado."
+            )
+        if new_name != entry["name"]:
+            wanted[key] = new_name
+    if not wanted:
+        return {"count": 0, "changes": []}
+
+    def scope(entry: dict[str, Any]) -> tuple[str, str]:
+        if entry["kind"] == "object":
+            return ("object", entry["page_id"])
+        return (entry["kind"], "")
+
+    final_names: dict[tuple[str, str], dict[str, str]] = {}
+    for key, entry in entries.items():
+        final = wanted.get(key, entry["name"])
+        final_names.setdefault(scope(entry), {})[key] = final
+    for key, new_name in wanted.items():
+        entry = entries[key]
+        twins = [
+            other for other_key, other in final_names[scope(entry)].items()
+            if other_key != key and other.casefold() == new_name.casefold()
+        ]
+        if twins:
+            where = (
+                f"na página {entry['page_name']}"
+                if entry["kind"] == "object" and entry["page_name"]
+                else "na lista"
+            )
+            raise ValueError(
+                f"Já existe “{new_name}” {where}. "
+                "Use um nome diferente para não confundir. Nada foi gravado."
+            )
+
+    documents: dict[Path, dict[str, Any]] = {}
+
+    def load(path: Path) -> dict[str, Any]:
+        if path not in documents:
+            documents[path] = _read_json(path)
+        return documents[path]
+
+    applied = []
+    for key, new_name in wanted.items():
+        entry = entries[key]
+        if entry["kind"] == "page":
+            path = (
+                report_dir / "definition" / "pages"
+                / _safe_name(entry["id"], "página") / "page.json"
+            )
+            load(path)["displayName"] = new_name
+        elif entry["kind"] == "bookmark":
+            path = (
+                report_dir / "definition" / "bookmarks"
+                / f"{_safe_name(entry['id'], 'bookmark')}.bookmark.json"
+            )
+            load(path)["displayName"] = new_name
+        else:
+            path = _visual_path(report_dir, entry["page_id"], entry["id"])
+            _apply_visible_name(load(path), new_name)
+        applied.append({
+            "key": key, "kind": entry["kind"], "type": entry["type"],
+            "page_name": entry["page_name"],
+            "old": entry["name"], "new": new_name,
+        })
+    for path, document in documents.items():
+        _write_json(path, document)
+    return {"count": len(applied), "changes": applied}
+
+
 def edit_object(
     report_dir: Path, page_id: str, object_id: str, changes: dict[str, Any]
 ) -> str:
@@ -1087,7 +1342,7 @@ def edit_object(
         if changes.get("title") is not None or changes.get("title_color"):
             props: dict[str, Any] = {"show": _literal("true")}
             if changes.get("title") is not None:
-                props["text"] = _literal(f"'{changes['title']}'")
+                props["text"] = _literal_text(str(changes["title"]))
             if changes.get("title_color"):
                 props["fontColor"] = _literal_color(changes["title_color"])
             _set_props(container, "title", props)
@@ -1113,7 +1368,7 @@ def edit_object(
                 # Botão/forma/navegador: texto no card text.
                 _set_props(objects, "text", {
                     "show": _literal("true"),
-                    "text": _literal(f"'{changes['text']}'"),
+                    "text": _literal_text(str(changes["text"])),
                 })
                 if changes.get("text_color"):
                     _set_props(objects, "text", {

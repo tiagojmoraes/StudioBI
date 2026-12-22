@@ -157,7 +157,7 @@ CONCEPTS: dict[str, dict[str, Any]] = {
     "v35_vidro": _concept(
         "V35 Vidro",
         "Lavanda claríssima, cartão de vidro e marinho com azul vivo. "
-        "Kit de componentes na aba Objetos.",
+        "Peças prontas na aba Peças prontas.",
         ("Lavanda Claríssima", "#EEF0FA"),
         ("Branco Vidro", "#FFFFFF"),
         ("Azul Vivo", "#2F6BFF"),

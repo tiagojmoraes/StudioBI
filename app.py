@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,8 @@ from objects_workbench import (
     list_uploaded_svgs,
     parse_complete_document,
     place_svg_image,
+    rename_entries,
+    rename_many,
     replace_svg_colors,
     svg_colors,
     svg_preset_mapping,
@@ -74,7 +77,7 @@ _PALETTE_OPTIONS = tuple(PALETTES)
 _LAYOUT_OPTIONS = tuple(LAYOUTS)
 _PATTERN_OPTIONS = tuple(PATTERNS)
 _VISUAL_TYPE_LABELS = {
-    "card": "Cartão KPI",
+    "card": "Cartão de número",
     "slicer": "Filtro",
     "clusteredColumnChart": "Gráfico de colunas",
     "barChart": "Gráfico de barras",
@@ -94,19 +97,213 @@ _VISUAL_TYPE_LABELS = {
     "actionButton": "Botão",
     "basicShape": "Forma",
     "listSlicer": "Filtro",
-    "cardVisual": "Cartão KPI",
+    "cardVisual": "Cartão de número",
     "clusteredBarChart": "Gráfico de barras",
     "pageNavigator": "Índice de páginas",
-    "bookmarkNavigator": "Índice de bookmarks",
+    "bookmarkNavigator": "Botões de mostrar/esconder",
     "visualGroup": "Grupo",
-    "semVisualJson": "Sem visual.json (diagnóstico)",
-    "visualJsonIlegivel": "visual.json ilegível",
-    "semTipo": "Sem tipo (diagnóstico)",
+    "semVisualJson": "Quadro incompleto",
+    "visualJsonIlegivel": "Quadro que não deu para ler",
+    "semTipo": "Quadro sem tipo definido",
 }
 
 
 def _visual_type_label(visual_type: str) -> str:
     return _VISUAL_TYPE_LABELS.get(visual_type, visual_type)
+
+def _plain_text(text: Any) -> str:
+    """Traduz o recado técnico para português de quem usa o relatório."""
+    out = str(text)
+    replacements = (
+        ("arquivos PBIR", "arquivos do projeto"),
+        ("no PBIR", "no projeto"),
+        ("PBIR", "projeto"),
+        ("visual.json ilegível", "arquivo do quadro ilegível"),
+        ("visual.json", "arquivo do quadro"),
+        ("report.json", "lista de arquivos do projeto"),
+        ("bookmarks.json", "lista de botões de mostrar/esconder"),
+        ("bookmark.json", "arquivo do botão de mostrar/esconder"),
+        ("StaticResources/RegisteredResources", "pasta de imagens do projeto"),
+        ("StaticResources", "pasta de imagens do projeto"),
+        ("recurso registrado", "imagem guardada no projeto"),
+        ("recursos registrados", "imagens guardadas no projeto"),
+        ("Recurso registrado", "Imagem guardada no projeto"),
+        ("Recursos registrados", "Imagens guardadas no projeto"),
+        ("em base64", "dentro do arquivo"),
+        ("base64", "dentro do arquivo"),
+        ("em TMDL", "no modelo"),
+        ("TMDL", "modelo"),
+        ("documento completo", "tudo que o Power BI precisa"),
+        ("diagnóstico", "aviso"),
+        ("Diagnóstico", "Aviso"),
+    )
+    for old, new in replacements:
+        out = out.replace(old, new)
+    return out
+
+
+def _show_problem(title: str, error: Any, action: str) -> None:
+    """Erro simples na frente; o recado técnico fica em detalhes."""
+    detail = str(error).strip()
+    plain = _plain_text(detail)
+    # Recados curtos e já escritos para a pessoa continuam visíveis.
+    if plain and len(plain) <= 240 and "/" not in plain and "Traceback" not in plain:
+        st.error(f"{title}. {plain} {action}".strip())
+    else:
+        st.error(f"{title}. {action}")
+    if detail and detail != plain:
+        with st.expander("Detalhes técnicos (só se precisar mostrar para alguém)"):
+            st.code(detail)
+
+
+def _show_success(message: Any) -> None:
+    """Sucesso simples; caminho da cópia de segurança vai para detalhes."""
+    text = _plain_text(message)
+    backup = ""
+    if " Backup: " in text:
+        text, backup = text.split(" Backup: ", 1)
+    text = re.sub(r"\s+", " ", text).strip()
+    st.success(text)
+    if backup:
+        with st.expander("Onde ficou a cópia de segurança"):
+            st.code(backup.strip())
+
+
+def _plain_diagnostic(text: Any) -> tuple[str, str]:
+    raw = str(text)
+    low = raw.casefold()
+    if "sem visual.json" in low or "arquivo solto" in low:
+        return (
+            "Tem um quadro incompleto no projeto. Ele continua na lista, "
+            "mas não dá para editar por aqui.",
+            "Se esse quadro não aparece no Power BI, pode ignorar. "
+            "Se aparece, abra o projeto no Desktop, salve de novo e volte aqui.",
+        )
+    if "ilegível" in low or "ilegiv" in low:
+        return (
+            "Tem um arquivo do projeto que não deu para ler.",
+            "Feche o Power BI Desktop, confira se o projeto abriu certo lá "
+            "e tente de novo. Nada foi gravado por causa deste aviso.",
+        )
+    if "órfão" in low or "fora de bookmarks" in low:
+        return (
+            "Tem um botão de mostrar/esconder solto, sem ligação com a lista.",
+            "Ele não quebra o relatório. Se não usa esse botão, pode ignorar; "
+            "se usa, recrie o botão na aba Botões que mostram/escondem.",
+        )
+    if "sem arquivo" in low or "sem entrada" in low or "sem registro" in low:
+        return (
+            "Tem uma imagem ou fundo citado no projeto, mas o arquivo não está lá.",
+            "Confira se a imagem aparece no Power BI. Se não aparece, "
+            "suba a imagem de novo na seção Colar um desenho ou crie a peça outra vez.",
+        )
+    if "não encontrado" in low or "nao encontrado" in low:
+        return (
+            "Falta um arquivo do projeto.",
+            "Confira se você abriu o projeto certo e se a pasta dele está completa.",
+        )
+    return (
+        _plain_text(raw),
+        "Se o relatório abre normal no Power BI, pode seguir. "
+        "Se algo sumiu na tela, volte à cópia de segurança mais recente.",
+    )
+
+
+def _show_diagnostic(text: Any) -> None:
+    message, action = _plain_diagnostic(text)
+    st.warning(f"{message} {action}")
+    if str(text).strip() != message:
+        with st.expander("Detalhes técnicos deste aviso"):
+            st.code(str(text))
+
+
+def _tab_intro(step: str, title: str, what: str, next_step: str, real: str) -> None:
+    st.markdown(
+        '<div class="studio-intro">'
+        f'<div class="studio-intro-step">{_esc(step)}</div>'
+        f'<div class="studio-intro-title">{_esc(title)}</div>'
+        f'<p>{_esc(what)}</p>'
+        f'<p><strong>Próximo passo:</strong> {_esc(next_step)}</p>'
+        f'<p class="studio-intro-real">{_esc(real)}</p>'
+        '</div>',
+        unsafe_allow_html=True,
+    )
+
+
+_COMPONENT_HELP = {
+    "textbox": ("Caixa de texto", "Um título ou recado escrito na página.", "Título da página"),
+    "basicShape": ("Forma", "Um retângulo colorido para destacar uma área.", ""),
+    "actionButton": ("Botão", "Um botão para a pessoa clicar e ir a outra página ou mostrar algo.", "Abrir"),
+    "image": ("Imagem", "Uma imagem que já está guardada no projeto.", ""),
+    "pageNavigator": ("Índice de páginas", "Botões prontos para trocar de página.", ""),
+    "bookmarkNavigator": ("Botões de mostrar/esconder", "Botões prontos para mostrar e esconder partes da página.", ""),
+    "visualGroup": ("Grupo", "Uma caixa para juntar vários quadros e mover tudo junto.", "Novo grupo"),
+    "kit_menu_lateral": ("Menu lateral", "Faixa estreita azul-marinho com botões para as páginas.", ""),
+    "kit_boas_vindas": ("Título de boas-vindas", "Título grande com busca e foto no topo.", "Welcome Back, você"),
+    "kit_kpi_vidro": ("Cartão de vidro", "Número grande num cartão claro e arredondado.", "41,20 Mi"),
+    "kit_painel_escuro": ("Painel escuro", "Painel azul-marinho de destaque, com número chamativo.", "98,6%"),
+    "kit_anel_percentual": ("Anel de percentual", "Um anel que mostra quanto já foi feito.", "85%"),
+    "kit_cartao_pessoa": ("Cartão de pessoa", "Foto, nome e avaliação de uma pessoa da equipe.", "Pessoa da equipe"),
+}
+
+
+def _component_preview_html(kind: str, text: str, image_html: str = "") -> str:
+    label, description, example = _COMPONENT_HELP.get(
+        kind, (CREATABLE.get(kind, "Componente"), "Nasce pronto na página.", "")
+    )
+    shown = _esc(text.strip() or example or label)
+    if kind == "kit_menu_lateral":
+        body = ('<div style="width:58px;height:150px;background:#14245A;border-radius:16px;'
+                'display:flex;flex-direction:column;align-items:center;gap:14px;padding-top:16px">'
+                '<span style="width:30px;height:30px;border-radius:50%;background:#2F6BFF"></span>'
+                '<span style="color:#fff">⌂</span><span style="color:#B9C6F2">▦</span>'
+                '<span style="color:#B9C6F2">◉</span><span style="color:#B9C6F2">⚙</span></div>')
+    elif kind == "kit_anel_percentual":
+        body = ('<div style="width:112px;height:112px;border-radius:50%;display:flex;align-items:center;'
+                'justify-content:center;background:conic-gradient(#2F6BFF 0 85%,#DCE4FF 85% 100%);'
+                '-webkit-mask:radial-gradient(circle,transparent 57%,#000 58%);'
+                'mask:radial-gradient(circle,transparent 57%,#000 58%)"></div>'
+                f'<strong style="position:absolute;color:#14245A">{shown}</strong>')
+        body = f'<div style="position:relative;display:flex;align-items:center;justify-content:center">{body}</div>'
+    elif kind == "kit_painel_escuro":
+        body = (f'<div style="background:#14245A;border-radius:18px;padding:18px;color:#fff;min-width:210px">'
+                f'<small style="letter-spacing:.18em;color:#8FA3E8">DESTAQUE</small>'
+                f'<div style="font-size:2rem;font-weight:800">{shown}</div>'
+                '<svg viewBox="0 0 180 36" style="width:100%"><polyline points="0,24 35,24 48,8 62,32 76,24 120,24 134,6 148,34 180,24" fill="none" stroke="#39D8B4" stroke-width="3"/></svg></div>')
+    elif kind == "image" and image_html:
+        body = image_html
+    elif kind in ("pageNavigator", "bookmarkNavigator"):
+        body = ('<div style="display:flex;gap:8px"><span style="background:#2F6BFF;color:#fff;'
+                'padding:9px 16px;border-radius:999px">Página 1</span><span style="background:#EEF0FA;'
+                'color:#14245A;padding:9px 16px;border-radius:999px">Página 2</span></div>')
+    elif kind == "visualGroup":
+        body = (f'<div style="border:2px dashed #7C86AD;border-radius:16px;padding:22px;color:#14245A">'
+                f'<strong>{shown}</strong><br><small>quadros dentro andam juntos</small></div>')
+    elif kind == "basicShape":
+        body = '<div style="width:220px;height:110px;background:#2F6BFF;border-radius:18px"></div>'
+    elif kind == "actionButton":
+        body = (f'<div style="background:#2F6BFF;color:#fff;padding:13px 28px;border-radius:999px;'
+                f'font-weight:750">{shown}</div>')
+    elif kind == "kit_cartao_pessoa":
+        body = (f'<div style="background:#fff;border-radius:18px;padding:16px;color:#14245A;text-align:center;min-width:190px">'
+                '<div style="width:58px;height:58px;border-radius:50%;background:#DCE4FF;margin:auto;'
+                'display:flex;align-items:center;justify-content:center;font-size:1.5rem">👤</div>'
+                f'<strong>{shown}</strong><br><small>★★★★★</small></div>')
+    else:
+        body = (f'<div style="background:rgba(255,255,255,.88);border:1px solid #DCE4FF;border-radius:18px;'
+                f'padding:18px;color:#14245A;min-width:220px"><small style="letter-spacing:.14em;color:#7C86AD">'
+                f'{_esc(label.upper())}</small><div style="font-size:1.65rem;font-weight:800">{shown}</div></div>')
+    return (
+        '<div style="background:#EEF0FA;border:1px solid #DCE4FF;border-radius:18px;'
+        'padding:16px;margin:.4rem 0 .8rem">'
+        f'<strong style="color:#14245A">{_esc(label)}</strong> '
+        f'<span style="color:#52607F">— {_esc(description)}</span>'
+        '<div style="display:flex;align-items:center;justify-content:center;min-height:150px;padding:12px">'
+        f'{body}</div>'
+        '<small style="color:#52607F">Prévia de exemplo. Ao criar, ele nasce na sua página '
+        'e você arrasta para onde quiser.</small></div>'
+    )
+
 
 
 def _svg_preview_html(svg_text: str, height: int = 180) -> str:
@@ -942,7 +1139,7 @@ def _interaction_demo_html(kind: str) -> str:
                  "wait": 1700},
                 {"move": [26, 10], "caption": "Clica no ✕…"},
                 {"click": True, "hide": ["panel"], "show": ["btn-open"],
-                 "caption": "…e o menu some. É o bookmark trabalhando.",
+                 "caption": "…e o menu some.",
                  "wait": 1700},
             ],
         ),
@@ -984,7 +1181,7 @@ def _interaction_demo_html(kind: str) -> str:
                 {"move": [82, 12], "caption": "Clica na aba Meta…"},
                 {"click": True, "show": ["panel-3"], "hide": ["panel-2"],
                  "activate": "tab-3", "deactivate": ["tab-1", "tab-2"],
-                 "caption": "…e troca de novo. Cada aba é um bookmark.",
+                 "caption": "…e troca de novo.",
                  "wait": 1600},
                 {"move": [18, 12], "caption": "Volta para o Resumo."},
                 {"click": True, "show": ["panel-1"], "hide": ["panel-3"],
@@ -1098,7 +1295,7 @@ def _interaction_demo_html(kind: str) -> str:
                 {"move": [83, 83], "caption": "Próximo de novo…"},
                 {"click": True, "show": ["panel-3"], "hide": ["panel-2"],
                  "text": {"step-now": "3"},
-                 "caption": "…passo 3. Um bookmark por etapa.",
+                 "caption": "…passo 3.",
                  "wait": 1600},
                 {"move": [17, 83], "caption": "E Anterior volta."},
                 {"click": True, "show": ["panel-2"], "hide": ["panel-3"],
@@ -1264,6 +1461,8 @@ def _apply_concept(
             f"Não foi possível aplicar o conceito: {error}"
         )
     else:
+        st.session_state["flow_concept_applied"] = True
+        st.session_state["flow_saved_any"] = True
         st.session_state["concept_applied"] = (
             f"{message} Backup: {backup_path}" if backup_path else message
         )
@@ -1347,37 +1546,51 @@ st.markdown(
       }
       div[data-testid="stTabPanel"] { padding-top: .4rem; }
       h2, h3 { margin-top: 1.2rem; }
+      .studio-intro {
+        background: linear-gradient(120deg, rgba(0,194,255,.16), rgba(255,43,214,.12));
+        border: 1px solid rgba(0,245,255,.38); border-radius: 1rem;
+        padding: 1rem 1.15rem; margin: .2rem 0 1rem; color: #F4F7FF;
+      }
+      .studio-intro-step { color:#00F5FF; font-size:.76rem; font-weight:800; letter-spacing:.18em; text-transform:uppercase; }
+      .studio-intro-title { font-size:1.55rem; font-weight:800; margin:.15rem 0 .35rem; }
+      .studio-intro p { margin:.25rem 0; color:#D8DFF7; }
+      .studio-intro-real { color:#9AA6CF !important; font-size:.92rem; }
+      .studio-flow { display:grid; gap:.45rem; margin:.6rem 0; }
+      .studio-flow div { border:1px solid rgba(122,140,255,.28); border-radius:.7rem; padding:.55rem .7rem; color:#B9C2E4; }
+      .studio-flow .done { color:#D9FFE9; border-color:rgba(57,216,180,.55); }
+      .studio-flow .now { color:#fff; border-color:#00F5FF; background:rgba(0,194,255,.16); font-weight:750; }
+
     </style>
     <div class="studio-hero">
-      <div class="kicker">Power BI · PBIP / PBIR</div>
+      <div class="kicker">Seu relatório bonito, sem brigar com o Power BI</div>
       <h1>Layout BI Studio</h1>
-      <p>Arraste, deixe bonito e salve quando estiver pronto.
-      Nada grava no projeto antes de você clicar em salvar.</p>
+      <p>Arruma a página, escolhe uma cara pronta e salva.
+      Nada muda no seu projeto antes de você clicar em salvar.</p>
     </div>
     """,
     unsafe_allow_html=True,
 )
 
 with st.sidebar:
-    st.header("Projeto Power BI")
+    st.header("1 · Abra seu relatório")
     default_pbip = default_pbip_path()
     if "pbip_path" not in st.session_state:
         st.session_state["pbip_path"] = str(default_pbip)
-    st.text_input("Arquivo do projeto (.pbip)", key="pbip_path")
+    st.text_input("Arquivo do projeto", key="pbip_path", help="É o arquivo que termina em .pbip, o mesmo que você abre no Power BI Desktop.")
     st.button(
-        "Procurar arquivo...",
+        "Procurar o arquivo...",
         on_click=lambda: st.session_state.update(
             {"pbip_path": choose_pbip_file() or st.session_state["pbip_path"]}
         ),
     )
-    backup_enabled = st.checkbox("Criar backup ZIP antes de gravar", value=True)
-    st.caption("As alterações no canvas ficam em rascunho até você salvar.")
+    backup_enabled = st.checkbox("Guardar cópia de segurança antes de gravar", value=True, help="Recomendado: se algo sair errado, dá para voltar.")
+    st.caption("Você pode mexer sem medo: fica em rascunho até clicar em salvar.")
 
 try:
     report_dir = resolve_pbip_report(st.session_state["pbip_path"])
     pages = project_summary(report_dir)
 except (OSError, ValueError, json.JSONDecodeError) as error:
-    st.error(f"Não foi possível abrir o projeto: {error}")
+    _show_problem("Não deu para abrir esse projeto", error, "Confira se escolheu o arquivo certo e se a pasta do projeto está completa. Depois tente de novo.")
     st.stop()
 
 page_by_id = {page["id"]: page for page in pages}
@@ -1385,19 +1598,11 @@ page_ids = list(page_by_id)
 with st.sidebar:
     st.divider()
     page_id = st.selectbox(
-        "Página do relatório",
+        "Página que você quer arrumar",
         options=page_ids,
         format_func=lambda value: (
-            f"{page_by_id[value]['name']} · {page_by_id[value]['visual_count']} visuais"
+            f"{page_by_id[value]['name']} · {page_by_id[value]['visual_count']} quadros"
         ),
-    )
-    st.divider()
-    st.markdown("**Como funciona**")
-    st.caption(
-        "1. Abra o projeto .pbip e escolha a página  ·  "
-        "2. Aba Layout: arraste e salve  ·  "
-        "3. Aba Conceitos: deixe bonito  ·  "
-        "4. Reabra no Power BI Desktop para conferir."
     )
 page = page_by_id[page_id]
 visuals = page["visuals"]
@@ -1413,7 +1618,7 @@ try:
         for current_page in pages
     }
 except (TypeError, ValueError) as error:
-    st.error(f"Não foi possível ler as posições do relatório: {error}")
+    _show_problem("Não deu para ler os quadros desta página", error, "Abra o projeto no Power BI Desktop, salve lá e volte aqui. Nada foi gravado.")
     st.stop()
 
 canvas_key = _canvas_key_for_page(report_dir, page_id)
@@ -1442,23 +1647,75 @@ if selected_id is not None:
 if changed_pages:
     changed_names = ", ".join(page_by_id[changed_id]["name"] for changed_id in changed_pages)
     st.warning(
-        "As posições foram alteradas fora do Studio nas páginas "
-        f"{changed_names}. Os rascunhos locais correspondentes foram descartados."
+        f"Alguém mexeu nas páginas {changed_names} fora daqui. "
+        "Para não apagar esse trabalho, descartei o rascunho antigo "
+        "dessas páginas. Confira a página e arrume de novo se precisar."
+    )
+
+
+# Fluxo guiado: onde a pessoa está e qual é o próximo passo sugerido.
+_flow_layout_done = bool(
+    st.session_state.get("flow_layout_saved")
+    or any(
+        drafts_by_page[pid].get(vid) != baseline_by_page[pid].get(vid)
+        for pid in drafts_by_page
+        for vid in drafts_by_page[pid]
+    )
+)
+_flow_concept_done = bool(
+    st.session_state.get("flow_concept_applied")
+    or st.session_state.get("concept_selected")
+)
+try:
+    _flow_interactions = list_interactions(report_dir)
+except (OSError, ValueError):
+    _flow_interactions = []
+_flow_components_done = bool(
+    st.session_state.get("flow_component_created") or _flow_interactions
+)
+_flow_saved_done = bool(st.session_state.get("flow_saved_any"))
+_flow_steps = [
+    ("1 · Abrir o relatório", True, "Projeto aberto e página escolhida."),
+    ("2 · Arrumar a página", _flow_layout_done, "Arraste os quadros para o lugar certo."),
+    ("3 · Escolher a cara", _flow_concept_done, "Clique numa cara pronta e veja a prévia."),
+    ("4 · Botões e peças prontas", _flow_components_done, "Abas Peças prontas e Botões, se quiser."),
+    ("5 · Salvar e conferir", _flow_saved_done, "Salve e reabra no Power BI Desktop."),
+]
+_flow_now = next((i for i, step in enumerate(_flow_steps) if not step[1]), len(_flow_steps) - 1)
+with st.sidebar:
+    st.divider()
+    st.markdown("**Seu caminho**")
+    _flow_html = []
+    for _i, (_label, _done, _hint) in enumerate(_flow_steps):
+        _cls = "done" if _done else ("now" if _i == _flow_now else "")
+        _mark = "✓ " if _done else ("→ " if _i == _flow_now else "")
+        _flow_html.append(
+            f'<div class="{_cls}">{_mark}<strong>{_esc(_label)}</strong><br>'
+            f'<small>{_esc(_hint)}</small></div>'
+        )
+    st.markdown(
+        '<div class="studio-flow">' + "".join(_flow_html) + "</div>",
+        unsafe_allow_html=True,
+    )
+    st.caption(
+        "Não precisa fazer tudo: arrumar a página e escolher a cara já resolve. "
+        "Botões e peças prontas são opcionais."
     )
 
 
 tab_layout, tab_conceitos, tab_objetos, tab_interacoes, tab_json = st.tabs(
-    ["1 · Layout", "2 · Conceitos", "3 · Objetos", "4 · Interações",
-     "5 · Levar e trazer"]
+    ["2 · Arrumar a página", "3 · Escolher a cara", "4 · Peças prontas", "4 · Botões que mostram/escondem",
+     "Cópia completa"]
 )
 
 with tab_layout:
-    st.subheader("Layout da página")
-    st.caption(
-        "Mudar arrumação, fundo, margem ou espaçamento reorganiza a prévia "
-        "na hora, como rascunho. Paleta e fundo recolorem a prévia; gravar "
-        "a aparência é na aba Conceitos. Nada grava no projeto antes de "
-        "você salvar."
+    _tab_intro(
+        "Passo 2",
+        "Arrumar a página",
+        "Arraste cada quadro para o lugar certo. Mudou arrumação, fundo ou cor, a prévia responde na hora.",
+        "quando estiver do seu gosto, clique em Salvar esta página, no fim da tela.",
+        "Os títulos, lugares e tamanhos são os da sua página de verdade. "
+        "Os números dentro dos quadros são de exemplo: o valor real só aparece no Power BI.",
     )
     _margin_cap = max(min(page_width, page_height) // 2 - 1, 0)
     _gap_cap = max(min(page_width, page_height) // 2, 0)
@@ -1482,7 +1739,7 @@ with tab_layout:
     toolbar = st.columns([1.1, 1.1, 1, 1])
     with toolbar[0]:
         layout_choice = st.selectbox(
-            "Arrumação da página",
+            "Jeito de organizar",
             options=_LAYOUT_OPTIONS,
             format_func=lambda value: LAYOUTS[value],
             key="layout_choice",
@@ -1498,19 +1755,19 @@ with tab_layout:
             key="pattern_choice",
             on_change=_auto_arrange,
             args=_config_args,
-            help="Muda o fundo da prévia na hora e encaixa os quadros nele. Gravar o fundo é na aba Conceitos.",
+            help="Muda o fundo da prévia na hora. Para gravar a cara inteira, use a aba Escolher a cara.",
         )
     with toolbar[2]:
         palette_choice = st.selectbox(
-            "Paleta de cores",
+            "Cores da prévia",
             options=_PALETTE_OPTIONS,
             format_func=lambda value: PALETTES[value]["label"],
             key="palette_choice",
             on_change=_sync_palette_accent,
-            help="Recolore a prévia na hora. Gravar a paleta é na aba Conceitos.",
+            help="Recolore a prévia na hora. Para gravar a cara inteira, use a aba Escolher a cara.",
         )
     with toolbar[3]:
-        st.metric("Tamanho da página", f"{page_width} × {page_height}")
+        st.metric("Tamanho da página", f"{page_width} × {page_height}", help="É o tamanho que a página já tem no Power BI.")
 
     _swatches = "".join(
         f'<span style="background:{color}"></span>'
@@ -1523,11 +1780,11 @@ with tab_layout:
         unsafe_allow_html=True,
     )
 
-    with st.expander("Ajustes de organização e aparência"):
+    with st.expander("Ajustes finos (opcional): margem, espaço e título"):
         settings = st.columns(4)
         with settings[0]:
             st.number_input(
-                "Margem (px)",
+                "Margem da borda",
                 min_value=0,
                 max_value=_margin_cap,
                 key="margin_choice",
@@ -1537,7 +1794,7 @@ with tab_layout:
             )
         with settings[1]:
             st.number_input(
-                "Espaçamento (px)",
+                "Espaço entre quadros",
                 min_value=0,
                 max_value=_gap_cap,
                 key="gap_choice",
@@ -1547,13 +1804,13 @@ with tab_layout:
             )
         with settings[2]:
             accent_color = st.color_picker(
-                "Cor de destaque",
+                "Cor que chama atenção",
                 key="accent_choice",
                 help="Muda o destaque da prévia na hora.",
             )
         with settings[3]:
             report_title = st.text_input(
-                "Título do relatório",
+                "Título que aparece na prévia",
                 value=page["name"],
                 max_chars=80,
                 key=f"title_{hashlib.sha256(str(report_dir).encode()).hexdigest()[:10]}",
@@ -1563,8 +1820,7 @@ with tab_layout:
     actions = st.columns([1, 1, 2])
     with actions[0]:
         st.button(
-            "Organizar automaticamente",
-            type="primary",
+            "Organizar para mim",
             disabled=not visuals,
             on_click=_auto_arrange,
             args=(
@@ -1575,11 +1831,11 @@ with tab_layout:
                 first_visual_id,
                 baseline,
             ),
-            help="Organiza os visuais da página com o preset selecionado; ainda não grava no PBIR.",
+            help="Arruma os quadros do jeito escolhido acima. Ainda é rascunho: só grava ao salvar.",
         )
     with actions[1]:
         st.button(
-            "Descartar rascunho",
+            "Voltar ao que estava",
             disabled=not visuals,
             on_click=_reset_page,
             args=(canvas_key, selected_widget_key, first_visual_id, baseline),
@@ -1587,12 +1843,12 @@ with tab_layout:
         )
     with actions[2]:
         st.caption(
-            "Arraste os visuais para mover; use a alça no canto inferior direito para redimensionar."
+            "Arraste para mover. Para mudar o tamanho, puxe o cantinho do quadro."
         )
 
     action_error = st.session_state.pop("studio_action_error", None)
     if action_error:
-        st.error(action_error)
+        _show_problem("Não deu para concluir", action_error, "Confira a página e tente de novo. Nada foi gravado.")
 
     palette = dict(PALETTES[palette_choice])
     palette["accent"] = accent_color
@@ -1637,9 +1893,9 @@ with tab_layout:
     drafts_by_page[page_id] = draft_positions
     visual_by_id = {visual["id"]: visual for visual in visuals}
 
-    with st.expander("Selecionar vários, alinhar e distribuir", expanded=True):
+    with st.expander("Alinhar vários quadros de uma vez (opcional)"):
         st.multiselect(
-            "Objetos selecionados",
+            "Quadros escolhidos",
             options=[visual["id"] for visual in visuals],
             default=selected_ids,
             format_func=lambda value: (
@@ -1648,15 +1904,15 @@ with tab_layout:
             key=f"{canvas_key}_multi",
             on_change=_set_multi_selection,
             args=(canvas_key, selected_widget_key),
-            help="Use Ctrl/Cmd + clique no canvas ou selecione vários objetos aqui.",
+            help="Segure Ctrl e clique nos quadros, ou escolha aqui na lista.",
         )
         alignment = st.columns(6)
         alignment_actions = (
             ("Esquerda", "left"),
-            ("Centro X", "center_h"),
+            ("Meio ↔", "center_h"),
             ("Direita", "right"),
             ("Topo", "top"),
-            ("Centro Y", "center_v"),
+            ("Meio ↕", "center_v"),
             ("Base", "bottom"),
         )
         for column, (label, operation) in zip(alignment, alignment_actions):
@@ -1671,7 +1927,7 @@ with tab_layout:
         sizing = st.columns(5)
         with sizing[0]:
             st.button(
-                "Distribuir X",
+                "Espalhar ↔",
                 key=f"{canvas_key}_dist_h",
                 disabled=len(selected_ids) < 3,
                 on_click=_apply_distribution,
@@ -1679,7 +1935,7 @@ with tab_layout:
             )
         with sizing[1]:
             st.button(
-                "Distribuir Y",
+                "Espalhar ↕",
                 key=f"{canvas_key}_dist_v",
                 disabled=len(selected_ids) < 3,
                 on_click=_apply_distribution,
@@ -1703,7 +1959,7 @@ with tab_layout:
             )
         with sizing[4]:
             st.button(
-                "Igualar ambos",
+                "Igualar tamanho",
                 key=f"{canvas_key}_size_both",
                 disabled=len(selected_ids) < 2,
                 on_click=_match_sizes,
@@ -1711,7 +1967,7 @@ with tab_layout:
             )
 
     if selected_id in visual_by_id:
-        st.subheader("Quadro selecionado")
+        st.subheader("Quadro escolhido")
         _selected = visual_by_id[selected_id]
         _pos = draft_positions[selected_id]
         st.markdown(
@@ -1719,11 +1975,11 @@ with tab_layout:
             f'{_visual_type_label(_selected["type"])}<br>'
             f'<small>Posição X {int(_pos["x"])} · Y {int(_pos["y"])} · '
             f'{int(_pos["width"])} × {int(_pos["height"])} px · '
-            f'{len(selected_ids)} selecionado(s)</small></div>',
+            f'{len(selected_ids)} escolhido(s)</small></div>',
             unsafe_allow_html=True,
         )
         st.selectbox(
-            "Visual",
+            "Trocar o quadro escolhido",
             options=[visual["id"] for visual in visuals],
             format_func=lambda value: (
                 f"{visual_by_id[value]['label']} · {_visual_type_label(visual_by_id[value]['type'])}"
@@ -1735,8 +1991,8 @@ with tab_layout:
         selected_position = draft_positions[selected_id]
         coordinates = st.columns(4)
         coordinate_labels = {
-            "x": "X",
-            "y": "Y",
+            "x": "Distância da esquerda",
+            "y": "Distância do topo",
             "width": "Largura",
             "height": "Altura",
         }
@@ -1753,7 +2009,7 @@ with tab_layout:
             widget_key = _position_widget_key(canvas_key, selected_id, field)
             with coordinates[index]:
                 st.number_input(
-                    coordinate_labels[field] + " (px)",
+                    coordinate_labels[field],
                     min_value=float(minimum),
                     max_value=float(maximum),
                     step=1.0,
@@ -1784,10 +2040,10 @@ with tab_layout:
     save_columns = st.columns([1, 1.4, 1.6])
     with save_columns[0]:
         if st.button(
-            "Salvar posições desta página",
+            "Salvar esta página",
             type="primary",
             disabled=not changed_positions,
-            help="Grava somente X, Y, largura e altura dos visuais desta página.",
+            help="Grava o lugar e o tamanho dos quadros desta página no seu projeto.",
         ):
             try:
                 if backup_enabled:
@@ -1800,26 +2056,28 @@ with tab_layout:
                     changed_positions,
                 )
             except (OSError, ValueError) as error:
-                st.error(f"Não foi possível salvar as posições: {error}")
+                _show_problem("Não deu para salvar as posições", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
             else:
                 st.session_state[f"{canvas_key}_baseline_signature"] = _signature(
                     draft_positions
                 )
                 _update_config_baseline(canvas_key)
+                st.session_state["flow_layout_saved"] = True
+                st.session_state["flow_saved_any"] = True
                 if backup_path:
-                    st.success(
-                        f"{updated_count} visual(is) atualizado(s). Backup: {backup_path}"
+                    _show_success(
+                        f"Pronto: {updated_count} quadro(s) salvo(s) nesta página. Reabra no Power BI Desktop para conferir. Backup: {backup_path}"
                     )
                 else:
-                    st.success(f"{updated_count} visual(is) atualizado(s) no PBIR.")
+                    _show_success(f"Pronto: {updated_count} quadro(s) salvo(s) nesta página. Reabra no Power BI Desktop para conferir.")
                 st.rerun()
 
     with save_columns[1]:
         if st.button(
-            "Salvar todas as páginas",
+            "Salvar todas as páginas mexidas",
             key="save_all_positions",
             disabled=not changed_positions_by_page,
-            help="Grava as páginas com alterações no rascunho e cria um único backup ZIP.",
+            help="Grava todas as páginas que você mexeu, com uma cópia de segurança só.",
         ):
             try:
                 if backup_enabled:
@@ -1831,7 +2089,7 @@ with tab_layout:
                     changed_positions_by_page,
                 )
             except (OSError, ValueError) as error:
-                st.error(f"Não foi possível salvar todas as páginas: {error}")
+                _show_problem("Não deu para salvar todas as páginas", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
             else:
                 for saved_page_id in updated_by_page:
                     saved_canvas_key = _canvas_key_for_page(report_dir, saved_page_id)
@@ -1839,33 +2097,37 @@ with tab_layout:
                         drafts_by_page[saved_page_id]
                     )
                     _update_config_baseline(saved_canvas_key)
+                st.session_state["flow_layout_saved"] = True
+                st.session_state["flow_saved_any"] = True
                 updated_count = sum(updated_by_page.values())
                 if backup_path:
-                    st.success(
-                        f"{updated_count} visual(is) atualizado(s) em "
+                    _show_success(
+                        f"Pronto: {updated_count} quadro(s) salvo(s) em "
                         f"{len(updated_by_page)} página(s). Backup: {backup_path}"
                     )
                 else:
-                    st.success(
-                        f"{updated_count} visual(is) atualizado(s) em "
-                        f"{len(updated_by_page)} página(s) no PBIR."
+                    _show_success(
+                        f"Pronto: {updated_count} quadro(s) salvo(s) em "
+                        f"{len(updated_by_page)} página(s). Reabra no Power BI Desktop para conferir."
                     )
                 st.rerun()
 
     with save_columns[2]:
         st.caption(
-            "Salve esta página ou todas as páginas com rascunho. "
-            "Feche o Power BI Desktop antes de gravar."
+            "Antes de salvar, feche o Power BI Desktop. Depois de salvar, "
+            "reabra o projeto lá para conferir com os números de verdade."
         )
 
 
 
 with tab_conceitos:
-    st.subheader("Conceitos prontos · 60 30 10")
-    st.caption(
-        "Clique num conceito e veja a prévia no seu layout. Já vem 90% pronto: "
-        "cor, fundo, cartão, barras, título e letra combinando. "
-        "Você não precisa escolher cor nenhuma; alterar depois é opcional."
+    _tab_intro(
+        "Passo 3",
+        "Escolher a cara do relatório",
+        "Cada cara já vem pronta: fundo, cartão, gráfico, título e letra combinando. Você não precisa escolher cor nenhuma.",
+        "clique em Ver prévia, confira na sua página e depois em Aplicar esta cara.",
+        "A prévia usa os quadros e títulos da sua página de verdade. "
+        "Os números são de exemplo, só para ver a cara.",
     )
     _concept_keys = list(CONCEPTS)
     for _row_start in range(0, len(_concept_keys), 5):
@@ -1880,7 +2142,7 @@ with tab_conceitos:
                     unsafe_allow_html=True,
                 )
                 st.button(
-                    "✓ Prévia aberta"
+                    "✓ Você está vendo esta"
                     if st.session_state.get("concept_selected") == _key
                     else "Ver prévia",
                     key=f"concept_preview_{_key}",
@@ -1896,7 +2158,7 @@ with tab_conceitos:
 
     _concept_applied = st.session_state.pop("concept_applied", None)
     if _concept_applied:
-        st.success(_concept_applied)
+        _show_success(_concept_applied)
     _selected_concept = st.session_state.get("concept_selected")
     if _selected_concept in CONCEPTS:
         st.markdown(
@@ -1913,7 +2175,7 @@ with tab_conceitos:
         _apply_columns = st.columns([1, 2])
         with _apply_columns[0]:
             st.button(
-                f"Aplicar conceito {CONCEPTS[_selected_concept]['label']}",
+                f"Aplicar esta cara: {CONCEPTS[_selected_concept]['label']}",
                 key="apply_concept",
                 type="primary",
                 use_container_width=True,
@@ -1925,30 +2187,29 @@ with tab_conceitos:
                     page["name"],
                 ),
                 help=(
-                    "Grava tema, fundo e fundo/contorno/título de cada quadro "
-                    "no projeto, com backup ZIP. Não altera posições."
+                    "Grava as cores, o fundo e a cara de cada quadro no projeto, "
+                    "com cópia de segurança. Não mexe no lugar dos quadros."
                 ),
             )
         with _apply_columns[1]:
             st.caption(
-                "Aplicar grava no projeto e aparece ao reabrir no Power BI Desktop. "
-                "A prévia usa valores de exemplo e aproxima a fonte com a do seu "
-                "computador; no tema gravado vai fonte que o Power BI tem "
-                f"({CONCEPTS[_selected_concept].get('title_font', 'Segoe UI Semibold')} "
-                "no título, Segoe UI no resto)."
+                "Aplicar grava no projeto. Feche o Power BI Desktop antes, "
+                "aplique aqui e reabra lá para conferir. A letra da prévia é "
+                "aproximada; no relatório vai uma letra que o Power BI já tem."
             )
 
 
     st.divider()
-    st.subheader("Deixar o BI bonito")
+    st.subheader("Outro jeito: usar as cores que você escolheu na página")
     st.caption(
-        "Grava tema, fundo e cor/contorno de cada quadro com a paleta e o "
-        "fundo escolhidos na aba Layout. Não altera posições."
+        "Só use se você mexeu nas cores e no fundo na aba Arrumar a página "
+        "e quer gravar exatamente aquilo. Se escolheu uma cara pronta acima, "
+        "não precisa disto."
     )
     if st.button(
-        "✨ Deixar o BI bonito",
+        "Gravar as cores que escolhi",
         disabled=not report_title.strip(),
-        help="Grava no projeto o tema, o fundo da página e fundo/contorno/título de cada quadro. É isto que aparece ao reabrir no Power BI Desktop. Não altera posições.",
+        help="Grava fundo e cores escolhidos por você. Não mexe no lugar dos quadros.",
     ):
         try:
             if backup_enabled:
@@ -1963,12 +2224,12 @@ with tab_conceitos:
                 report_title,
             )
         except (OSError, ValueError) as error:
-            st.error(f"Não foi possível aplicar a aparência: {error}")
+            _show_problem("Não deu para aplicar a aparência", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
         else:
             if backup_path:
-                st.success(f"{message} Backup: {backup_path}")
+                _show_success(f"{message} Backup: {backup_path}")
             else:
-                st.success(message)
+                _show_success(message)
             st.rerun()
 
 
@@ -1979,13 +2240,18 @@ with tab_objetos:
     # Nada some silenciosamente: tipo desconhecido e pasta quebrada
     # aparecem na lista com diagnóstico.
     # ------------------------------------------------------------------
-    st.subheader("Todos os objetos do BI")
-    st.caption("Inventário completo, edição de qualquer objeto e criar componente.")
+    _tab_intro(
+        "Passo 4 · opcional",
+        "Peças prontas e tudo que tem na página",
+        "Aqui você vê tudo que existe no relatório, muda qualquer peça e cria peças novas clicando numa lista: menu, botão, título, cartão, desenho.",
+        "escolha uma peça na lista, veja a prévia e clique em Criar nesta página.",
+        "A lista é do seu projeto de verdade. Nas prévias, número e foto são de exemplo.",
+    )
     try:
         _inventory = inventory(report_dir)
         _coverage = coverage(_inventory)
     except (OSError, ValueError) as error:
-        st.error(f"Não foi possível inventariar os objetos: {error}")
+        _show_problem("Não deu para listar o que tem no relatório", error, "Confira se o projeto está completo e tente de novo.")
         _inventory = None
         _coverage = None
 
@@ -1993,45 +2259,348 @@ with tab_objetos:
         _counts = _inventory["counts"]
         _metric_cols = st.columns(5)
         _metric_cols[0].metric("Páginas", _counts["pages"])
-        _metric_cols[1].metric("Objetos", _counts["objects"])
-        _metric_cols[2].metric("Editáveis", _coverage["objects_editable"])
-        _metric_cols[3].metric("Bookmarks", _counts["bookmarks"])
-        _metric_cols[4].metric("Recursos", _counts["resources"])
-        with st.expander("O que consta e o que é só leitura"):
+        _metric_cols[1].metric("Peças no relatório", _counts["objects"])
+        _metric_cols[2].metric("Você pode editar", _coverage["objects_editable"])
+        _metric_cols[3].metric("Mostrar/esconder", _counts["bookmarks"], help="Botões que mostram e escondem partes da página.")
+        _metric_cols[4].metric("Imagens e fundos", _counts["resources"])
+        with st.expander("Detalhes: o que entra na cópia completa e o que não dá para mudar aqui"):
             st.caption(
-                "Constam todos os objetos: páginas, visuais de qualquer tipo, "
-                "grupos e filhos, bookmarks, tema e recursos (imagem/fundo "
-                "embutido em base64 na exportação)."
+                "Na cópia completa entra tudo: páginas, gráficos de qualquer "
+                "tipo, grupos, botões de mostrar/esconder, cores e imagens — "
+                "a imagem vai dentro do arquivo da cópia."
             )
             st.caption(
-                "Tipos que existem NESTE projeto (é só a lista do que você "
-                f"tem hoje, não é limite): {', '.join(_coverage['types'])}. "
-                "A exportação leva QUALQUER tipo de gráfico/visual que "
-                "existir — donut, linha, área, mapa, tabela, matriz, funil, "
-                "cascata, medidor, KPI, personalizado etc. — porque vai o "
-                "documento completo de cada objeto."
+                "Tipos de quadro que existem no seu projeto hoje: "
+                f"{', '.join(_visual_type_label(t) for t in _coverage['types'])}. "
+                "Isso não é limite: a cópia leva qualquer gráfico que existir — "
+                "rosca, linha, mapa, tabela, funil, medidor e os outros."
             )
-            st.caption("Só leitura: " + "; ".join(_coverage["read_only"]) + ".")
+            st.caption("Não dá para mudar aqui: o número e o campo de cada gráfico (isso é do modelo de dados) e quadro incompleto. O resto você edita.")
         for _diag in _inventory["diagnostics"]:
-            st.warning(_diag)
+            _show_diagnostic(_diag)
 
         _rows = []
+        _detail_rows = []
         for _page in _inventory["pages"]:
             for _obj in _page["objects"]:
                 _pos = _obj.get("position") or {}
                 _rows.append({
                     "Página": _page["name"],
-                    "Objeto": _obj["label"],
-                    "Tipo": _visual_type_label(_obj["type"]),
-                    "ID": _obj["id"],
-                    "Grupo": _obj.get("parent_group") or "",
-                    "Oculto": "sim" if _obj.get("is_hidden") else "",
-                    "X": _pos.get("x"), "Y": _pos.get("y"),
-                    "Largura": _pos.get("width"), "Altura": _pos.get("height"),
-                    "Camada (z)": _pos.get("z"),
-                    "Diagnóstico": _obj.get("diagnostic") or "",
+                    "Peça": _obj.get("name") or _obj["label"],
+                    "O que é": _visual_type_label(_obj["type"]),
+                    "Começa escondida": "sim" if _obj.get("is_hidden") else "não",
+                    "Dá para editar": "sim" if _obj.get("document") else "não — veja o aviso acima",
                 })
+                _detail_rows.append({
+                    "Página": _page["name"],
+                    "Peça": _obj.get("name") or _obj["label"],
+                    "Tipo": _obj["type"],
+                    "Código interno": _obj["id"],
+                    "Grupo": _obj.get("parent_group") or "",
+                    "Distância da esquerda": _pos.get("x"),
+                    "Distância do topo": _pos.get("y"),
+                    "Largura": _pos.get("width"), "Altura": _pos.get("height"),
+                    "Quem fica na frente": _pos.get("z"),
+                    "Aviso": _obj.get("diagnostic") or "",
+                })
+        st.markdown("**Tudo que tem no relatório**")
         st.dataframe(_rows, use_container_width=True, hide_index=True)
+        with st.expander("Detalhes técnicos da lista (código interno e medidas)"):
+            st.dataframe(_detail_rows, use_container_width=True, hide_index=True)
+
+        # --------------------------------------------------------------
+        # Renomear olhando tudo: lista corrida de páginas, peças e
+        # botões de mostrar/esconder; clicou, edita ao lado com
+        # prévia; também dá para editar direto na linha e trocar
+        # texto em lote vendo antes/depois. Só o nome visível muda.
+        # --------------------------------------------------------------
+        st.markdown("**Renomear olhando tudo** — sem entrar peça por peça no Power BI")
+        st.caption(
+            "Clique num elemento da lista e mude o nome dele ao lado, vendo a prévia. "
+            "Ou edite direto nas linhas da lista, vários de uma vez. "
+            "Só muda o nome que a pessoa vê: o código interno não muda, "
+            "então botão, interação e ligação continuam funcionando."
+        )
+        _rename_flash = st.session_state.pop("rename_flash", None)
+        if _rename_flash:
+            _show_success(_rename_flash)
+        try:
+            _rename_all = rename_entries(report_dir)
+        except (OSError, ValueError) as error:
+            _show_problem("Não deu para montar a lista de nomes", error, "Confira se o projeto está completo e tente de novo.")
+            _rename_all = []
+
+        def _rename_kind_label(entry):
+            if entry["kind"] == "page":
+                return "Página"
+            if entry["kind"] == "bookmark":
+                return "Botão de mostrar/esconder"
+            return _visual_type_label(entry["type"])
+
+        def _rename_where(entry):
+            if entry["kind"] == "page":
+                return "Aba da página"
+            if entry["page_name"]:
+                return entry["page_name"]
+            return "Relatório inteiro"
+
+        def _rename_save(changes, done_message):
+            try:
+                _backup = (
+                    f" Backup: {create_backup(report_dir)}"
+                    if backup_enabled else ""
+                )
+                _result = rename_many(report_dir, changes)
+            except (OSError, ValueError) as error:
+                _show_problem(
+                    "Não deu para renomear", error,
+                    "Confira o nome e tente de novo. Nada foi gravado.",
+                )
+                return
+            if _result["count"]:
+                st.session_state["rename_flash"] = (
+                    done_message.format(count=_result["count"]) + _backup
+                )
+                st.session_state["flow_saved_any"] = True
+            else:
+                st.session_state["rename_flash"] = "Nenhum nome mudou."
+            st.rerun()
+
+        if _rename_all:
+            _filter_cols = st.columns([1.4, 1, 1])
+            _rename_search = _filter_cols[0].text_input(
+                "Buscar pelo nome", value="", key="rename_search",
+                placeholder="Ex.: Mercadoria, OTD, Filial…",
+            )
+            _type_values = ["all", "page", "bookmark"] + sorted({
+                entry["type"] for entry in _rename_all if entry["kind"] == "object"
+            })
+            _rename_type = _filter_cols[1].selectbox(
+                "Mostrar só", options=_type_values, key="rename_type",
+                format_func=lambda value: {
+                    "all": "Tudo", "page": "Páginas",
+                    "bookmark": "Botões de mostrar/esconder",
+                }.get(value, _visual_type_label(value)),
+            )
+            _page_values = ["all"] + [pg["id"] for pg in _inventory["pages"]]
+            _page_labels = {pg["id"]: pg["name"] for pg in _inventory["pages"]}
+            _rename_page = _filter_cols[2].selectbox(
+                "Na página", options=_page_values, key="rename_page",
+                format_func=lambda value: (
+                    "Todas as páginas" if value == "all"
+                    else _page_labels.get(value, value)
+                ),
+            )
+            _needle = _rename_search.strip().casefold()
+            _rename_filtered = [
+                entry for entry in _rename_all
+                if (_rename_type == "all" or entry["kind"] == _rename_type
+                    or entry["type"] == _rename_type)
+                and (_rename_page == "all" or entry["page_id"] == _rename_page)
+                and (not _needle or _needle in entry["name"].casefold()
+                     or _needle in _rename_where(entry).casefold())
+            ]
+            st.caption(
+                f"{len(_rename_filtered)} de {len(_rename_all)} elementos na lista. "
+                "A lista inteira continua aqui: busque ou filtre só para achar mais rápido."
+            )
+            _filter_sig = hashlib.sha256(
+                json.dumps(
+                    [(e["key"], e["name"]) for e in _rename_filtered],
+                    ensure_ascii=False,
+                ).encode("utf-8")
+            ).hexdigest()[:12]
+            _rename_cols = st.columns([1.55, 1])
+            _picked_index = 0
+            with _rename_cols[0]:
+                _list_tabs = st.tabs(["Escolher na lista", "Editar direto na lista"])
+                with _list_tabs[0]:
+                    if _rename_filtered:
+                        _pick_rows = [{
+                            "Nome que aparece": entry["name"],
+                            "Onde": _rename_where(entry),
+                            "O que é": _rename_kind_label(entry),
+                        } for entry in _rename_filtered]
+                        _pick_state = st.dataframe(
+                            _pick_rows, use_container_width=True, hide_index=True,
+                            on_select="rerun", selection_mode="single-row",
+                            key=f"rename_pick_{_filter_sig}",
+                        )
+                        try:
+                            _picked_rows = _pick_state.selection.rows
+                        except AttributeError:
+                            _picked_rows = []
+                        if _picked_rows:
+                            _picked_index = min(_picked_rows[0], len(_rename_filtered) - 1)
+                        st.caption("Clique numa linha: o nome abre editável ao lado, com a prévia.")
+                    else:
+                        st.info("Nada com esse nome ou filtro. Limpe a busca para ver tudo de novo.")
+                with _list_tabs[1]:
+                    if _rename_filtered:
+                        _inline_rows = [{
+                            "Nome que aparece": entry["name"],
+                            "Onde": _rename_where(entry),
+                            "O que é": _rename_kind_label(entry),
+                        } for entry in _rename_filtered]
+                        _edited_rows = st.data_editor(
+                            _inline_rows, use_container_width=True, hide_index=True,
+                            disabled=["Onde", "O que é"],
+                            key=f"rename_inline_{_filter_sig}",
+                        )
+                        if hasattr(_edited_rows, "to_dict"):
+                            _edited_rows = _edited_rows.to_dict("records")
+                        _inline_changes = [
+                            {"key": entry["key"], "name": str(row.get("Nome que aparece") or "")}
+                            for entry, row in zip(_rename_filtered, _edited_rows)
+                            if str(row.get("Nome que aparece") or "").strip() != entry["name"]
+                        ]
+                        st.caption(
+                            "Edite os nomes nas linhas e salve tudo de uma vez. "
+                            "Nome vazio ou repetido na mesma página não grava: a ferramenta avisa antes."
+                        )
+                        if st.button(
+                            f"Salvar nomes da lista ({len(_inline_changes)} alterado(s))",
+                            type="primary", key="rename_inline_save",
+                            disabled=not _inline_changes,
+                        ):
+                            _rename_save(
+                                _inline_changes,
+                                "{count} nome(s) renomeado(s) na lista. "
+                                "Reabra o projeto no Power BI Desktop para conferir.",
+                            )
+                    else:
+                        st.info("Nada com esse nome ou filtro. Limpe a busca para ver tudo de novo.")
+            with _rename_cols[1]:
+                st.markdown("**Nome deste elemento**")
+                if _rename_filtered:
+                    _selected_entry = _rename_filtered[_picked_index]
+                    _new_name = st.text_input(
+                        "Nome que aparece no Power BI",
+                        value=_selected_entry["name"],
+                        key=f"rename_one_{_selected_entry['key']}",
+                        disabled=not _selected_entry["editable"],
+                        help="É o título/nome visível. O código interno não muda.",
+                    )
+                    _shown_name = _new_name.strip() or _selected_entry["name"]
+                    _pos = _selected_entry.get("position") or {}
+                    _size_text = ""
+                    if _pos.get("width") and _pos.get("height"):
+                        _size_text = (
+                            f"<br><small>{float(_pos['width']):.0f} × "
+                            f"{float(_pos['height']):.0f} na página "
+                            f"{_esc(_rename_where(_selected_entry))}</small>"
+                        )
+                    if _selected_entry["kind"] == "page":
+                        _preview_body = (
+                            '<div style="display:inline-block;background:#2F6BFF;color:#fff;'
+                            'padding:9px 18px;border-radius:10px 10px 0 0;font-weight:750">'
+                            f'{_esc(_shown_name)}</div>'
+                            '<div style="border-top:3px solid #2F6BFF;color:#52607F;'
+                            'padding-top:8px"><small>É assim que a aba da página aparece.</small></div>'
+                        )
+                    elif _selected_entry["kind"] == "bookmark":
+                        _preview_body = (
+                            '<div style="display:inline-block;background:#14245A;color:#fff;'
+                            'padding:11px 22px;border-radius:999px;font-weight:750">'
+                            f'{_esc(_shown_name)}</div>'
+                            '<div style="color:#52607F;padding-top:8px"><small>'
+                            'É o nome do botão de mostrar/esconder. A ligação dele não muda.'
+                            '</small></div>'
+                        )
+                    else:
+                        _preview_body = (
+                            '<div style="background:#fff;border:1px solid #DCE4FF;'
+                            'border-radius:16px;padding:16px;color:#14245A">'
+                            f'<strong>{_esc(_shown_name)}</strong>'
+                            f'<div style="color:#7C86AD;padding-top:6px">'
+                            f'{_esc(_rename_kind_label(_selected_entry))}</div>'
+                            f'{_size_text}</div>'
+                        )
+                    st.markdown(
+                        '<div style="background:#EEF0FA;border:1px solid #DCE4FF;'
+                        'border-radius:18px;padding:16px;margin:.4rem 0 .8rem">'
+                        '<small style="letter-spacing:.14em;color:#7C86AD">PRÉVIA</small>'
+                        f'<div style="padding:14px 4px 4px">{_preview_body}</div>'
+                        '<small style="color:#52607F">O nome é o de verdade, do seu projeto. '
+                        'Número dentro do quadro continua sendo do Power BI.</small></div>',
+                        unsafe_allow_html=True,
+                    )
+                    if not _selected_entry["editable"]:
+                        st.warning(
+                            "Este elemento está incompleto no projeto e não dá para renomear por aqui. "
+                            "Se ele aparece no Power BI, abra o projeto no Desktop, salve de novo e volte aqui."
+                        )
+                    elif not _new_name.strip():
+                        st.warning("O nome ficou vazio. Escreva um nome para poder salvar.")
+                    elif _new_name.strip() == _selected_entry["name"]:
+                        st.caption("Nome igual ao atual. Mude o texto para renomear.")
+                    if st.button(
+                        "Salvar este nome", type="primary", key="rename_one_save",
+                        disabled=(
+                            not _selected_entry["editable"]
+                            or not _new_name.strip()
+                            or _new_name.strip() == _selected_entry["name"]
+                        ),
+                    ):
+                        _rename_save(
+                            [{"key": _selected_entry["key"], "name": _new_name}],
+                            "Nome renomeado. Reabra o projeto no Power BI Desktop para conferir.",
+                        )
+                else:
+                    st.caption("Escolha um elemento na lista para editar o nome aqui do lado.")
+
+            with st.expander("Trocar texto em vários nomes de uma vez (procurar, substituir, começo e fim)"):
+                st.caption(
+                    "Vale para os elementos que estão na lista filtrada acima. "
+                    "Você vê antes e depois antes de gravar; nome vazio ou repetido não grava."
+                )
+                _batch_cols = st.columns(4)
+                _batch_find = _batch_cols[0].text_input(
+                    "Procurar este texto", value="", key="rename_batch_find",
+                    placeholder="Ex.: CLASS_RANGE",
+                )
+                _batch_replace = _batch_cols[1].text_input(
+                    "Trocar por", value="", key="rename_batch_replace",
+                    placeholder="Ex.: Faixa",
+                )
+                _batch_prefix = _batch_cols[2].text_input(
+                    "Pôr no começo", value="", key="rename_batch_prefix",
+                    placeholder="Ex.: KPI · ",
+                )
+                _batch_suffix = _batch_cols[3].text_input(
+                    "Pôr no fim", value="", key="rename_batch_suffix",
+                    placeholder="Ex.: (R$)",
+                )
+                _batch_changes = []
+                _batch_rows = []
+                for entry in _rename_filtered:
+                    if not entry["editable"]:
+                        continue
+                    _candidate = entry["name"]
+                    if _batch_find:
+                        _candidate = _candidate.replace(_batch_find, _batch_replace)
+                    _candidate = f"{_batch_prefix}{_candidate}{_batch_suffix}".strip()
+                    if _candidate != entry["name"]:
+                        _batch_changes.append({"key": entry["key"], "name": _candidate})
+                        _batch_rows.append({
+                            "Antes": entry["name"], "Depois": _candidate,
+                            "Onde": _rename_where(entry),
+                            "O que é": _rename_kind_label(entry),
+                        })
+                if _batch_rows:
+                    st.dataframe(_batch_rows, use_container_width=True, hide_index=True)
+                else:
+                    st.caption("Preencha procurar/trocar, começo ou fim para ver o antes e depois aqui.")
+                if st.button(
+                    f"Aplicar nos {len(_batch_changes)} nome(s) da prévia",
+                    type="primary", key="rename_batch_save",
+                    disabled=not _batch_changes,
+                ):
+                    _rename_save(
+                        _batch_changes,
+                        "{count} nome(s) renomeado(s) em lote. "
+                        "Reabra o projeto no Power BI Desktop para conferir.",
+                    )
 
         _page_objects = next(
             (pg["objects"] for pg in _inventory["pages"] if pg["id"] == page_id), []
@@ -2046,10 +2615,11 @@ with tab_objetos:
             return ""
 
         if _editable_ids:
-            st.markdown("**Editar objeto** — qualquer objeto da página, não só gráfico")
+            st.markdown("**Mudar uma peça da página** — gráfico, cartão, texto, botão, imagem, qualquer uma")
+            st.caption("Escolha a peça, mude o que quiser e clique em Salvar esta peça. O resto fica como está.")
             _default_obj = selected_id if selected_id in _editable_ids else _editable_ids[0]
             _edit_id = st.selectbox(
-                "Objeto para editar",
+                "Peça que você quer mudar",
                 options=_editable_ids,
                 index=_editable_ids.index(_default_obj),
                 format_func=lambda value: (
@@ -2060,63 +2630,96 @@ with tab_objetos:
             )
             _obj = _obj_by_id[_edit_id]
             _opos = _obj.get("position") or {}
-            _ecols = st.columns(4)
-            _new_x = _ecols[0].number_input("X (px)", value=float(_opos.get("x") or 0), key=f"eo_x_{_edit_id}")
-            _new_y = _ecols[1].number_input("Y (px)", value=float(_opos.get("y") or 0), key=f"eo_y_{_edit_id}")
-            _new_w = _ecols[2].number_input("Largura (px)", min_value=1.0, value=float(_opos.get("width") or 120), key=f"eo_w_{_edit_id}")
-            _new_h = _ecols[3].number_input("Altura (px)", min_value=1.0, value=float(_opos.get("height") or 60), key=f"eo_h_{_edit_id}")
-            _ecols2 = st.columns(4)
-            _new_z = _ecols2[0].number_input("Camada (z)", value=float(_opos.get("z") or 0), key=f"eo_z_{_edit_id}")
-            _new_tab = _ecols2[1].number_input("Ordem Tab", value=float(_opos.get("tabOrder") or 0), key=f"eo_tab_{_edit_id}")
-            _new_hidden = _ecols2[2].checkbox("Oculto ao abrir", value=bool(_obj.get("is_hidden")), key=f"eo_hidden_{_edit_id}")
-            _parent_options = [""] + [g for g in _groups if g != _edit_id]
-            _parent_value = _obj.get("parent_group") or ""
-            _new_parent = _ecols2[3].selectbox(
-                "Grupo pai", options=_parent_options,
-                index=_parent_options.index(_parent_value) if _parent_value in _parent_options else 0,
-                format_func=lambda value: value or "(sem grupo)",
-                key=f"eo_parent_{_edit_id}",
+            st.caption(
+                f"Você está mudando: **{_obj['label']}** "
+                f"({_visual_type_label(_obj['type'])}), na página {page['name']}."
             )
+            _ecols = st.columns(4)
+            _new_x = _ecols[0].number_input("Distância da esquerda", value=float(_opos.get("x") or 0), key=f"eo_x_{_edit_id}", help="Quanto maior, mais para a direita.")
+            _new_y = _ecols[1].number_input("Distância do topo", value=float(_opos.get("y") or 0), key=f"eo_y_{_edit_id}", help="Quanto maior, mais para baixo.")
+            _new_w = _ecols[2].number_input("Largura", min_value=1.0, value=float(_opos.get("width") or 120), key=f"eo_w_{_edit_id}")
+            _new_h = _ecols[3].number_input("Altura", min_value=1.0, value=float(_opos.get("height") or 60), key=f"eo_h_{_edit_id}")
             _ecols3 = st.columns(3)
-            _new_title = _ecols3[0].text_input("Título do quadro", value="", key=f"eo_title_{_edit_id}", help="Vazio mantém o título atual.")
-            _new_text = _ecols3[1].text_input("Texto (caixa de texto/botão/forma)", value=_obj.get("text") or "", key=f"eo_text_{_edit_id}")
-            _new_label = _ecols3[2].text_input("Nome do grupo", value=_obj["label"] if _obj["type"] == "visualGroup" else "", key=f"eo_label_{_edit_id}")
+            _new_title = _ecols3[0].text_input("Título do quadro", value="", key=f"eo_title_{_edit_id}", help="Deixe vazio para manter o título atual.")
+            _new_text = _ecols3[1].text_input("Texto escrito na peça", value=_obj.get("text") or "", key=f"eo_text_{_edit_id}", help="Vale para caixa de texto, botão e forma.")
+            _new_label = _ecols3[2].text_input("Nome do grupo", value=_obj["label"] if _obj["type"] == "visualGroup" else "", key=f"eo_label_{_edit_id}", help="Só para grupo: é o nome que aparece na lista.")
             _ecols4 = st.columns(4)
             def _hex(value, fallback):
                 return value if isinstance(value, str) and len(value) == 7 and value.startswith("#") else fallback
-            _new_bg = _ecols4[0].color_picker("Fundo do quadro", value=_hex(_obj.get("background"), "#151A2D"), key=f"eo_bg_{_edit_id}")
-            _new_border = _ecols4[1].color_picker("Contorno", value=_hex(_obj.get("border"), "#00F0FF"), key=f"eo_border_{_edit_id}")
+            _new_bg = _ecols4[0].color_picker("Cor de fundo", value=_hex(_obj.get("background"), "#151A2D"), key=f"eo_bg_{_edit_id}")
+            _new_border = _ecols4[1].color_picker("Cor da borda", value=_hex(_obj.get("border"), "#00F0FF"), key=f"eo_border_{_edit_id}")
             _new_title_color = _ecols4[2].color_picker("Cor do título", value=_hex(_obj.get("title_color"), "#FFFFFF"), key=f"eo_tcolor_{_edit_id}")
-            _new_fill = _ecols4[3].color_picker("Preenchimento da forma", value="#151A2D", key=f"eo_fill_{_edit_id}")
+            _new_fill = _ecols4[3].color_picker("Cor de dentro da forma", value="#151A2D", key=f"eo_fill_{_edit_id}")
+            _new_hidden = st.checkbox(
+                "Começa escondida (para aparecer quando clicar num botão)",
+                value=bool(_obj.get("is_hidden")), key=f"eo_hidden_{_edit_id}",
+                help="Use junto com a aba Botões que mostram/escondem.",
+            )
             _action = _obj.get("action") or {}
-            _ecols5 = st.columns(2)
-            _action_types = ["", "PageNavigation", "Bookmark", "Back", "WebUrl"]
-            _current_action = _action.get("type") if _action.get("type") in _action_types else ""
-            _new_action_type = _ecols5[0].selectbox(
-                "Ação ao clicar", options=_action_types,
-                index=_action_types.index(_current_action or ""),
-                format_func=lambda value: {
-                    "": "(sem ação)", "PageNavigation": "Ir para página",
-                    "Bookmark": "Aplicar bookmark", "Back": "Voltar",
-                    "WebUrl": "Abrir endereço web",
-                }[value],
-                key=f"eo_action_{_edit_id}",
-            )
-            _targets = (
-                [pg["id"] for pg in _inventory["pages"]]
-                + [bm["id"] for bm in _inventory["bookmarks"]]
-            )
-            _current_target = (
-                _action.get("navigationSection") or _action.get("bookmark")
-                or _action.get("webUrl") or ""
-            )
-            _new_action_target = _ecols5[1].text_input(
-                "Destino da ação (ID da página/bookmark ou endereço)",
-                value=str(_current_target), key=f"eo_target_{_edit_id}",
-                help="IDs disponíveis: " + (", ".join(_targets) or "nenhum"),
-            )
+            with st.expander("Para onde vai ao clicar e ajustes avançados (opcional)"):
+                _ecols2 = st.columns(3)
+                _new_z = _ecols2[0].number_input("Quem fica na frente", value=float(_opos.get("z") or 0), key=f"eo_z_{_edit_id}", help="Número maior fica por cima dos outros.")
+                _new_tab = _ecols2[1].number_input("Ordem ao apertar Tab", value=float(_opos.get("tabOrder") or 0), key=f"eo_tab_{_edit_id}")
+                _parent_options = [""] + [g for g in _groups if g != _edit_id]
+                _parent_value = _obj.get("parent_group") or ""
+                _new_parent = _ecols2[2].selectbox(
+                    "Fica dentro do grupo", options=_parent_options,
+                    index=_parent_options.index(_parent_value) if _parent_value in _parent_options else 0,
+                    format_func=lambda value: (
+                        _obj_by_id[value]["label"] if value in _obj_by_id else "Solta na página"
+                    ),
+                    key=f"eo_parent_{_edit_id}",
+                )
+                _ecols5 = st.columns(2)
+                _action_types = ["", "PageNavigation", "Bookmark", "Back", "WebUrl"]
+                _current_action = _action.get("type") if _action.get("type") in _action_types else ""
+                _new_action_type = _ecols5[0].selectbox(
+                    "Ao clicar nesta peça", options=_action_types,
+                    index=_action_types.index(_current_action or ""),
+                    format_func=lambda value: {
+                        "": "Não faz nada", "PageNavigation": "Vai para outra página",
+                        "Bookmark": "Mostra/esconde partes da página", "Back": "Volta",
+                        "WebUrl": "Abre um endereço da internet",
+                    }[value],
+                    key=f"eo_action_{_edit_id}",
+                )
+                _current_target = str(
+                    _action.get("navigationSection") or _action.get("bookmark")
+                    or _action.get("webUrl") or ""
+                )
+                if _new_action_type == "PageNavigation":
+                    _dest_options = [pg["id"] for pg in _inventory["pages"]]
+                    _dest_names = {pg["id"]: pg["name"] for pg in _inventory["pages"]}
+                    _new_action_target = _ecols5[1].selectbox(
+                        "Vai para a página", options=_dest_options,
+                        index=_dest_options.index(_current_target)
+                        if _current_target in _dest_options else 0,
+                        format_func=lambda value: _dest_names.get(value, value),
+                        key=f"eo_dest_page_{_edit_id}",
+                    ) if _dest_options else ""
+                elif _new_action_type == "Bookmark":
+                    _dest_options = [bm["id"] for bm in _inventory["bookmarks"]]
+                    _dest_names = {bm["id"]: bm["label"] for bm in _inventory["bookmarks"]}
+                    _new_action_target = _ecols5[1].selectbox(
+                        "Mostra/esconde do jeito", options=_dest_options,
+                        index=_dest_options.index(_current_target)
+                        if _current_target in _dest_options else 0,
+                        format_func=lambda value: _dest_names.get(value, value),
+                        key=f"eo_dest_bm_{_edit_id}",
+                        help="Esses jeitos você cria na aba Botões que mostram/escondem.",
+                    ) if _dest_options else ""
+                    if not _dest_options:
+                        _ecols5[1].caption("Ainda não tem nenhum jeito criado. Crie na aba Botões que mostram/escondem.")
+                elif _new_action_type == "WebUrl":
+                    _new_action_target = _ecols5[1].text_input(
+                        "Endereço da internet", value=_current_target,
+                        key=f"eo_dest_web_{_edit_id}", placeholder="https://…",
+                    )
+                else:
+                    _new_action_target = ""
+                    _ecols5[1].caption("Sem destino: ao clicar, nada acontece." if not _new_action_type else "Volta para onde a pessoa estava.")
             _bcols = st.columns(3)
-            if _bcols[0].button("Salvar objeto", type="primary", key="save_object"):
+            if _bcols[0].button("Salvar esta peça", type="primary", key="save_object"):
                 try:
                     _msg = edit_object(report_dir, page_id, _edit_id, {
                         "x": _new_x, "y": _new_y, "width": _new_w, "height": _new_h,
@@ -2131,74 +2734,106 @@ with tab_objetos:
                         "action_type": _new_action_type,
                         "action_target": _new_action_target,
                     })
-                    st.success(_msg + _backup_first())
+                    _show_success(_msg + _backup_first())
                     st.rerun()
                 except (OSError, ValueError) as error:
-                    st.error(f"Não foi possível salvar o objeto: {error}")
-            if _bcols[1].button("Duplicar objeto", key="duplicate_object"):
+                    _show_problem("Não deu para salvar esta peça", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
+            if _bcols[1].button("Fazer uma cópia", key="duplicate_object"):
                 try:
                     _new_id = duplicate_object(report_dir, page_id, _edit_id)
-                    st.success(f"Objeto duplicado: {_new_id}." + _backup_first())
+                    _show_success("Cópia feita. Ela nasceu perto da original; arraste para onde quiser." + _backup_first())
                     st.rerun()
                 except (OSError, ValueError) as error:
-                    st.error(f"Não foi possível duplicar: {error}")
-            if _bcols[2].button("Excluir objeto", key="delete_object"):
+                    _show_problem("Não deu para duplicar", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
+            if _bcols[2].button("Excluir esta peça", key="delete_object"):
                 try:
                     _msg = delete_object(report_dir, page_id, _edit_id)
-                    st.success(_msg + _backup_first())
+                    _show_success(_msg + _backup_first())
                     st.rerun()
                 except (OSError, ValueError) as error:
-                    st.error(f"Não foi possível excluir: {error}")
+                    _show_problem("Não deu para excluir", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
 
-        st.markdown("**Criar componente** — clique na lista, ele nasce pronto e você junta")
+        st.markdown("**Criar uma peça nova** — escolha na lista, veja a prévia, ela nasce pronta")
         st.caption(
-            "Kit V35 Vidro: menu lateral azul-marinho com navegação, título de "
-            "boas-vindas, KPI de vidro, painel escuro, anel de percentual e "
-            "cartão de pessoa — nascem agrupados, arraste como um só. O Power BI "
-            "não faz vidro desfocado, animação circular nem hover que levanta: "
-            "aqui é fundo semitransparente, borda clara e canto redondo."
+            "Menu, título de boas-vindas, cartão de vidro, painel escuro, anel "
+            "e cartão de pessoa nascem agrupados: arraste como um só. "
+            "Vidro desfocado de verdade o Power BI não faz; aqui é cartão "
+            "clarinho com borda e canto redondo, que chega bem perto."
         )
         _ccols = st.columns(3)
         _create_kind = _ccols[0].selectbox(
-            "Componente", options=list(CREATABLE),
-            format_func=lambda value: CREATABLE[value], key="create_kind",
+            "Peça que você quer criar", options=list(CREATABLE),
+            format_func=lambda value: _COMPONENT_HELP.get(value, (CREATABLE[value],))[0],
+            key="create_kind",
         )
-        _create_text = _ccols[1].text_input("Texto/nome do componente", value="", key="create_text")
+        _create_text = _ccols[1].text_input(
+            "Texto que vai nela (opcional)", value="", key="create_text",
+            help="Deixe vazio para usar o texto de exemplo da prévia.",
+        )
         _image_resources = [
             r["name"] for r in _inventory["resources"]
             if r["name"].casefold().endswith((".png", ".jpg", ".jpeg", ".svg", ".gif"))
         ]
         _create_resource = _ccols[2].selectbox(
-            "Imagem (recurso existente)",
+            "Imagem já guardada no projeto",
             options=_image_resources or [""],
-            format_func=lambda value: value or "(nenhuma imagem registrada)",
+            format_func=lambda value: value or "Nenhuma imagem guardada ainda",
             key="create_resource",
+            help="Só é usado se a peça escolhida for Imagem.",
         )
-        if st.button("Criar componente nesta página", key="create_component"):
+        _create_image_html = ""
+        if _create_kind == "image" and _create_resource:
+            _resource_entry = next(
+                (r for r in _inventory["resources"] if r["name"] == _create_resource),
+                None,
+            )
+            if _resource_entry and _resource_entry.get("path"):
+                try:
+                    _image_bytes = (report_dir / _resource_entry["path"]).read_bytes()
+                    _mime = {
+                        ".svg": "image/svg+xml", ".png": "image/png",
+                        ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                        ".gif": "image/gif",
+                    }.get(Path(_create_resource).suffix.casefold(), "image/png")
+                    _create_image_html = (
+                        '<img alt="Prévia da imagem escolhida" '
+                        f'src="data:{_mime};base64,'
+                        f'{base64.b64encode(_image_bytes).decode("ascii")}" '
+                        'style="max-width:100%;max-height:150px;object-fit:contain">'
+                    )
+                except OSError:
+                    _create_image_html = ""
+        st.markdown(
+            _component_preview_html(_create_kind, _create_text, _create_image_html),
+            unsafe_allow_html=True,
+        )
+        if st.button("Criar nesta página", type="primary", key="create_component"):
             try:
                 _created = create_object(
                     report_dir, page_id, _create_kind,
                     text=_create_text, resource_name=_create_resource,
                 )
-                st.success(f"Componente criado: {_created}." + _backup_first())
+                st.session_state["flow_component_created"] = True
+                st.session_state["flow_saved_any"] = True
+                _show_success("Peça criada nesta página. Arraste na aba Arrumar a página para o lugar certo." + _backup_first())
                 st.rerun()
             except (OSError, ValueError) as error:
-                st.error(f"Não foi possível criar o componente: {error}")
+                _show_problem("Não deu para criar esta peça", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
 
-        st.markdown("**Colar SVG** — desenho que outra IA fez para você")
+        st.markdown("**Colar um desenho (SVG)** — logo ou ícone que outra IA fez para você")
         st.caption(
             "Peça o desenho para a outra IA (logo da empresa, ícone, "
-            "verde neon, fundo do seu jeito), cole o código aqui, confira "
-            "a prévia e suba. Ele entra no projeto e você arrasta e "
-            "redimensiona no canvas como qualquer objeto."
+            "verde neon, fundo do seu jeito), cole o código aqui e confira "
+            "a prévia: é o desenho de verdade, do jeito que vai ficar. "
+            "Depois ele entra na página e você arrasta como qualquer peça."
         )
         _svg_flash = st.session_state.pop("svg_flash", None)
         if _svg_flash:
-            st.success(_svg_flash)
+            _show_success(_svg_flash)
         _svg_cols = st.columns([1, 1])
         _svg_name = _svg_cols[0].text_input(
             "Nome do desenho", value="Logo", key="svg_name",
-            help="Vira o nome do arquivo no projeto, ex.: Logo.svg.",
+            help="É o nome que você vai ver na lista de desenhos, ex.: Logo da empresa.",
         )
         _svg_page_options = [pg["id"] for pg in _inventory["pages"]]
         _svg_page_names = {pg["id"]: pg["name"] for pg in _inventory["pages"]}
@@ -2211,7 +2846,7 @@ with tab_objetos:
             key="svg_page",
         )
         _svg_text = st.text_area(
-            "Cole o código SVG aqui",
+            "Cole aqui o código que a outra IA te deu",
             value="",
             height=180,
             key="svg_text",
@@ -2222,7 +2857,7 @@ with tab_objetos:
             try:
                 _svg_checked = validate_svg(_svg_text)
             except ValueError as error:
-                st.error(str(error))
+                _show_problem("Não deu para concluir", error, "Confira o que você escolheu e tente de novo. Nada foi gravado.")
             else:
                 _preview_cols = st.columns([1, 1])
                 with _preview_cols[0]:
@@ -2231,15 +2866,14 @@ with tab_objetos:
                         unsafe_allow_html=True,
                     )
                 with _preview_cols[1]:
-                    st.success(
-                        "Desenho conferido: é SVG, sem script e sem "
-                        "link para fora."
+                    _show_success(
+                        "Desenho conferido e seguro: pode subir."
                     )
                     st.caption(
                         f"Tamanho do desenho: "
                         f"{_svg_checked['width']:g} × "
                         f"{_svg_checked['height']:g} · "
-                        f"{_svg_checked['size']} bytes."
+                        f"{max(_svg_checked['size'] / 1024, 0.1):.1f} KB."
                     )
                     if _svg_checked["width"]:
                         _suggested_h = (
@@ -2252,13 +2886,13 @@ with tab_objetos:
                         )
         _svg_pos_cols = st.columns(4)
         _svg_x = _svg_pos_cols[0].number_input(
-            "X inicial (px)", min_value=0, value=40, key="svg_x")
+            "Distância da esquerda", min_value=0, value=40, key="svg_x")
         _svg_y = _svg_pos_cols[1].number_input(
-            "Y inicial (px)", min_value=0, value=40, key="svg_y")
+            "Distância do topo", min_value=0, value=40, key="svg_y")
         _svg_w = _svg_pos_cols[2].number_input(
-            "Largura (px)", min_value=1, value=260, key="svg_w")
+            "Largura", min_value=1, value=260, key="svg_w")
         _svg_h = _svg_pos_cols[3].number_input(
-            "Altura (px)", min_value=1, value=160, key="svg_h")
+            "Altura", min_value=1, value=160, key="svg_h")
         if st.button(
             "Subir e colocar na página",
             type="primary",
@@ -2277,18 +2911,18 @@ with tab_objetos:
                     width=float(_svg_w), height=float(_svg_h),
                 )
                 st.session_state["svg_flash"] = (
-                    f"SVG {_uploaded['file_name']} subiu e entrou na "
+                    f"Desenho {_uploaded['file_name']} subiu e entrou na "
                     f"página {_svg_page_names.get(_svg_page, _svg_page)}. "
-                    "Arraste e redimensione na aba Layout."
+                    "Arraste e mude o tamanho na aba Arrumar a página."
                     + _svg_backup
                 )
                 st.rerun()
             except (OSError, ValueError) as error:
-                st.error(f"Não foi possível subir o SVG: {error}")
+                _show_problem("Não deu para subir o desenho", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
 
         _uploaded_svgs = list_uploaded_svgs(report_dir)
         if _uploaded_svgs:
-            st.markdown("**SVGs já subidos** — reaproveite ou troque a cor")
+            st.markdown("**Desenhos já guardados** — reaproveite ou troque a cor")
             st.caption(
                 "Colocar usa a página, posição e tamanho escolhidos "
                 "acima. Editar troca a cor (azul hoje, roxo amanhã, "
@@ -2366,7 +3000,7 @@ with tab_objetos:
                     )
                 except (OSError, ValueError) as error:
                     st.session_state["svg_edit_error"] = (
-                        f"Não foi possível salvar o SVG: {error}"
+                        f"Não deu para salvar o desenho: {error}"
                     )
                     return
                 st.session_state["svg_flash"] = (
@@ -2386,11 +3020,11 @@ with tab_objetos:
                         )
                     st.caption(
                         f"{_entry['name']}"
-                        + (f" · {_entry['size']} bytes"
+                        + (f" · {max(_entry['size'] / 1024, 0.1):.1f} KB"
                            if _entry.get("size") is not None else "")
                     )
                     if _entry.get("diagnostic"):
-                        st.warning(_entry["diagnostic"])
+                        _show_diagnostic(_entry["diagnostic"])
                     else:
                         if st.button(
                             "Colocar nesta página",
@@ -2444,7 +3078,7 @@ with tab_objetos:
                     "svg_edit_error", None
                 )
                 if _svg_edit_error:
-                    st.error(_svg_edit_error)
+                    _show_problem("Não deu para salvar o desenho", _svg_edit_error, "Confira o código colado e tente de novo.")
                 _svg_edit_base = _svg_edit_state.get("base", "")
                 _svg_edit_map = _svg_edit_state.get("map", {})
                 _svg_edit_colors = svg_colors(_svg_edit_base)
@@ -2456,7 +3090,7 @@ with tab_objetos:
                 if _svg_principal:
                     st.caption(
                         "Cor principal do desenho: "
-                        f"{_svg_principal}. Clique num preset para "
+                        f"{_svg_principal}. clique numa cor pronta para "
                         "trocar o desenho inteiro na hora (os tons dela vão junto):"
                     )
                     _preset_cols = st.columns(len(SVG_COLOR_PRESETS))
@@ -2502,7 +3136,7 @@ with tab_objetos:
                         "(herda do lugar onde está)."
                     )
                 _svg_edit_code = st.text_area(
-                    "Código do desenho (editável)",
+                    "Código do desenho (só mexa se souber o que está fazendo)",
                     height=200,
                     key="svg_edit_code",
                     on_change=_svg_edit_code_changed,
@@ -2516,7 +3150,7 @@ with tab_objetos:
                     try:
                         _svg_edit_checked = validate_svg(_svg_edit_code)
                     except ValueError as error:
-                        st.error(str(error))
+                        _show_problem("Não deu para concluir", error, "Confira o que você escolheu e tente de novo. Nada foi gravado.")
                     else:
                         _edit_preview_cols = st.columns([1, 1])
                         with _edit_preview_cols[0]:
@@ -2527,14 +3161,14 @@ with tab_objetos:
                                 unsafe_allow_html=True,
                             )
                         with _edit_preview_cols[1]:
-                            st.success(
-                                "Prévia ao vivo: é assim que fica em "
-                                "todas as páginas ao salvar."
+                            _show_success(
+                                "Prévia ao vivo, com o desenho de verdade: "
+                                "é assim que fica em todas as páginas ao salvar."
                             )
                             st.caption(
                                 f"{_svg_edit_checked['width']:g} × "
                                 f"{_svg_edit_checked['height']:g} · "
-                                f"{_svg_edit_checked['size']} bytes."
+                                f"{max(_svg_edit_checked['size'] / 1024, 0.1):.1f} KB."
                             )
                 _svg_edit_actions = st.columns(2)
                 _svg_edit_actions[0].button(
@@ -2551,53 +3185,52 @@ with tab_objetos:
                     on_click=_svg_edit_cancel,
                 )
 
-        with st.expander("Bookmarks, página, tema e recursos"):
-            st.markdown("**Bookmarks**")
+        with st.expander("Ajustes avançados: mostrar/esconder, página, cores e imagens guardadas"):
+            st.markdown("**Jeitos de mostrar/esconder** — o Power BI chama isso de bookmark: é uma foto de quem aparece e quem some na página")
             if _inventory["bookmarks"]:
                 for _bm in _inventory["bookmarks"]:
                     st.write(
-                        f"- **{_bm['label']}** (`{_bm['id']}`) · opções: "
-                        f"{_bm.get('options') or {}}"
-                        + (f" · ⚠️ {_bm['diagnostic']}" if _bm.get("diagnostic") else "")
+                        f"- **{_bm['label']}**"
+                        + (" · ⚠️ solto, sem ligação — veja o aviso no começo da aba" if _bm.get("diagnostic") else "")
                     )
                 _bm_ids = [bm["id"] for bm in _inventory["bookmarks"] if bm.get("document")]
                 if _bm_ids:
                     _bm_by_id = {bm["id"]: bm for bm in _inventory["bookmarks"]}
-                    _edit_bm = st.selectbox("Bookmark para editar", options=_bm_ids,
+                    _edit_bm = st.selectbox("Jeito para editar", options=_bm_ids,
                         format_func=lambda value: _bm_by_id[value]["label"], key="edit_bookmark_id")
-                    _bm_label = st.text_input("Nome do bookmark",
+                    _bm_label = st.text_input("Nome deste jeito",
                         value=_bm_by_id[_edit_bm]["label"], key=f"bm_label_{_edit_bm}")
                     _bm_options = _bm_by_id[_edit_bm].get("options") or {}
-                    _bm_data_off = st.checkbox("Dados desligados (não reseta filtro)",
+                    _bm_data_off = st.checkbox("Não mexer nos filtros de quem está lendo (recomendado)",
                         value=bool(_bm_options.get("suppressData")), key=f"bm_data_{_edit_bm}")
                     _bm_cols = st.columns(2)
-                    if _bm_cols[0].button("Salvar bookmark", key="save_bookmark"):
+                    if _bm_cols[0].button("Salvar", key="save_bookmark"):
                         try:
                             _msg = edit_bookmark(report_dir, _edit_bm, {
                                 "label": _bm_label, "suppressData": _bm_data_off,
                             })
-                            st.success(_msg + _backup_first()); st.rerun()
+                            _show_success(_msg + _backup_first()); st.rerun()
                         except (OSError, ValueError) as error:
-                            st.error(str(error))
-                    if _bm_cols[1].button("Excluir bookmark", key="delete_bookmark"):
+                            _show_problem("Não deu para concluir", error, "Confira o que você escolheu e tente de novo. Nada foi gravado.")
+                    if _bm_cols[1].button("Excluir este jeito", key="delete_bookmark"):
                         try:
                             _msg = delete_bookmark(report_dir, _edit_bm)
-                            st.success(_msg + _backup_first()); st.rerun()
+                            _show_success(_msg + _backup_first()); st.rerun()
                         except (OSError, ValueError) as error:
-                            st.error(str(error))
+                            _show_problem("Não deu para concluir", error, "Confira o que você escolheu e tente de novo. Nada foi gravado.")
             else:
-                st.caption("Nenhum bookmark neste relatório ainda.")
-            _new_bm_name = st.text_input("Nome do bookmark novo (captura mostrar/esconder desta página)",
+                st.caption("Nenhum jeito de mostrar/esconder ainda. O caminho fácil é a aba Botões que mostram/escondem.")
+            _new_bm_name = st.text_input("Nome do jeito novo (guarda quem está aparecendo nesta página agora)",
                 value="", key="new_bookmark_name")
-            if st.button("Criar bookmark desta página", key="create_bookmark"):
+            if st.button("Guardar do jeito que a página está agora", key="create_bookmark"):
                 try:
                     _created_bm = create_bookmark(report_dir, page_id, _new_bm_name)
-                    st.success(f"Bookmark criado: {_created_bm}." + _backup_first())
+                    _show_success("Guardado. Agora dá para ligar um botão a esse jeito." + _backup_first())
                     st.rerun()
                 except (OSError, ValueError) as error:
-                    st.error(str(error))
+                    _show_problem("Não deu para concluir", error, "Confira o que você escolheu e tente de novo. Nada foi gravado.")
 
-            st.markdown("**Página**")
+            st.markdown("**Esta página**")
             _pcols = st.columns(4)
             _page_name = _pcols[0].text_input("Nome da página", value=page["name"], key=f"page_name_{page_id}")
             _page_w = _pcols[1].number_input("Largura", min_value=100, value=int(page_width), key=f"page_w_{page_id}")
@@ -2605,16 +3238,17 @@ with tab_objetos:
             _page_bg = _pcols[3].color_picker("Fundo da página (cor)", value="#090B14", key=f"page_bg_{page_id}")
             _pcols2 = st.columns(3)
             _display_options = ["FitToPage", "FitToWidth", "ActualSize"]
-            _page_display = _pcols2[0].selectbox("Exibição", options=_display_options,
+            _page_display = _pcols2[0].selectbox("Como a página se encaixa na tela", options=_display_options,
+                format_func=lambda value: {"FitToPage": "Cabe inteira na tela", "FitToWidth": "Cabe na largura", "ActualSize": "Tamanho de verdade"}[value],
                 index=_display_options.index(page.get("display_option"))
                 if page.get("display_option") in _display_options else 0,
                 key=f"page_display_{page_id}")
-            _page_order = _pcols2[1].number_input("Ordem (0 = primeira)", min_value=0,
+            _page_order = _pcols2[1].number_input("Posição na fila de páginas (0 = primeira)", min_value=0,
                 value=int(next((pg["order"] for pg in _inventory["pages"] if pg["id"] == page_id), 0)),
                 key=f"page_order_{page_id}")
-            _page_hidden = _pcols2[2].checkbox("Página oculta",
+            _page_hidden = _pcols2[2].checkbox("Esconder esta página de quem lê",
                 value=page.get("visibility") == "Hidden", key=f"page_hidden_{page_id}")
-            if st.button("Salvar página", key="save_page"):
+            if st.button("Salvar esta página", key="save_page"):
                 try:
                     _msg = edit_page(report_dir, page_id, {
                         "name": _page_name, "width": int(_page_w), "height": int(_page_h),
@@ -2623,38 +3257,34 @@ with tab_objetos:
                         "background_color": _page_bg,
                         "order": int(_page_order),
                     })
-                    st.success(_msg + _backup_first()); st.rerun()
+                    _show_success(_msg + _backup_first()); st.rerun()
                 except (OSError, ValueError) as error:
-                    st.error(str(error))
+                    _show_problem("Não deu para concluir", error, "Confira o que você escolheu e tente de novo. Nada foi gravado.")
 
-            st.markdown("**Tema e recursos registrados**")
+            st.markdown("**Cores do relatório e imagens guardadas**")
             _theme = _inventory.get("theme")
             st.write(
-                f"Tema: **{_theme['name']}** (`{_theme['path']}`)"
-                if _theme else "Tema: nenhum tema customizado registrado."
+                f"Cara atual: **{_theme['name']}**"
+                if _theme else "Cara atual: a padrão do Power BI, sem cara própria ainda."
             )
             for _resource in _inventory["resources"]:
                 if _resource.get("is_base_theme"):
                     _size = (
-                        "tema base do Power BI — o arquivo fica no "
-                        "Desktop, não na pasta do projeto; está tudo certo"
+                        "cores padrão do Power BI — ficam no Desktop, "
+                        "não na pasta do projeto; está tudo certo"
                     )
                 elif _resource.get("size") is not None:
-                    _size = f"{_resource['size']} bytes"
+                    _size = f"{max(_resource['size'] / 1024, 0.1):.1f} KB, guardada no projeto"
                 else:
-                    _size = "⚠️ sem arquivo no projeto"
-                st.write(
-                    f"- `{_resource['path']}` · {_size} · "
-                    + (f"registrado ({_resource.get('type') or 'recurso'})"
-                       if _resource["registered"] else "⚠️ sem registro em report.json")
-                )
+                    _size = "⚠️ citada no projeto, mas o arquivo não está lá"
+                st.write(f"- **{_resource['name']}** · {_size}")
+                if not _resource["registered"]:
+                    st.caption("⚠️ Este arquivo está na pasta, mas o relatório não sabe que ele existe. Suba de novo pela seção Colar um desenho para ele entrar direito.")
             st.caption(
-                "Imagem/fundo vai EMBUTIDO na exportação completa, dentro "
-                "do JSON em base64 (nome, tipo e tamanho junto). Importar "
-                "recria o arquivo aqui no projeto e o registro dele. "
-                "O tema base do Power BI (BaseThemes/...) não vai embutido: "
-                "o arquivo dele fica no Desktop e está tudo certo. "
-                "Outro recurso registrado sem arquivo consta com aviso."
+                "Na cópia completa, imagem e fundo vão dentro do arquivo da "
+                "cópia. Ao trazer de volta, eles são recriados aqui. "
+                "As cores padrão do Power BI não vão na cópia: elas ficam no "
+                "Desktop e está tudo certo."
             )
 
 
@@ -2664,14 +3294,19 @@ with tab_interacoes:
     # A pessoa escolhe o tipo e os objetos; grupos, bookmarks e
     # ação dos botões nascem atrás, sem ela ver JSON.
     # ------------------------------------------------------------------
-    st.subheader("Interações — clicar e aparecer/desaparecer")
-    st.caption(
-        "O Power BI não faz animação deslizando. O que ele faz é isto: "
-        "você clica num botão e o objeto aparece ou desaparece na hora. "
-        "Escolha o tipo, clique nos objetos envolvidos e a ferramenta "
-        "gera os botões e os bookmarks atrás. Bookmark sempre com os "
-        "dados desligados, para não resetar o filtro de quem lê."
+    _tab_intro(
+        "Passo 4 · opcional",
+        "Botões que mostram e escondem",
+        "Clicou no botão, uma parte da página aparece ou some na hora — menu que abre, abas, janela por cima. Sem deslizar: é assim que o Power BI faz.",
+        "escolha o tipo, veja o videozinho, marque as peças e clique em Criar.",
+        "O videozinho é de exemplo. Na prévia de baixo, as peças são as da sua página de verdade.",
     )
+    with st.expander("Como isso funciona no Power BI (só se tiver curiosidade)"):
+        st.caption(
+            "Por trás, cada estado vira um bookmark: uma foto de quem aparece "
+            "e quem some. O botão chama essa foto. A ferramenta cria tudo isso "
+            "para você e não mexe nos filtros de quem está lendo."
+        )
     try:
         _ix_inventory = inventory(report_dir)
         _interactions = [
@@ -2679,7 +3314,7 @@ with tab_interacoes:
             if item.get("page_id") == page_id
         ]
     except (OSError, ValueError) as error:
-        st.error(f"Não foi possível ler as interações: {error}")
+        _show_problem("Não deu para ler as interações", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
         _ix_inventory = None
         _interactions = []
 
@@ -2709,25 +3344,25 @@ with tab_interacoes:
         def _ix_backup() -> str:
             return f" Backup: {create_backup(report_dir)}" if backup_enabled else ""
 
-        st.markdown("**1 · Escolha o tipo de interação**")
+        st.markdown("**1 · O que você quer que aconteça ao clicar?**")
         _ix_kind = st.selectbox(
-            "Tipo", options=list(INTERACTION_KINDS),
+            "Tipo de clique", options=list(INTERACTION_KINDS),
             format_func=lambda value: INTERACTION_KINDS[value],
             key="interaction_kind",
         )
-        st.caption("Veja o que vai acontecer no BI com esta opção:")
+        st.caption("Videozinho de exemplo — é isto que vai acontecer no seu relatório:")
         st.components.v1.html(_interaction_demo_html(_ix_kind), height=410)
         _ix_name = st.text_input(
-            "Nome da interação", value="", key="interaction_name",
+            "Nome para você reconhecer depois", value="", key="interaction_name",
             placeholder="Ex.: Menu principal, Abas do resumo…",
         )
-        st.markdown("**2 · Clique nos objetos envolvidos**")
+        st.markdown("**2 · Quais peças da sua página entram nisso?**")
         if _ix_kind in ("abas", "passos"):
             _ix_panels = st.multiselect(
-                "Painéis, na ordem (grupo esconde os filhos junto)",
+                "Painéis, na ordem em que vão aparecer",
                 options=_ix_ids, format_func=_ix_label,
                 key=f"interaction_panels_{_ix_kind}",
-                help="Escolha pelo menos 2. Um aparece, os outros somem.",
+                help="Escolha pelo menos 2. Um aparece por vez, os outros somem. Grupo leva os filhos junto.",
             )
             _ix_labels_text = st.text_input(
                 "Nome de cada aba/passo, separado por vírgula (opcional)",
@@ -2736,7 +3371,7 @@ with tab_interacoes:
             )
         else:
             _ix_panel = st.selectbox(
-                "Objeto/grupo que aparece e desaparece",
+                "Peça que vai aparecer e sumir",
                 options=_ix_ids, format_func=_ix_label,
                 key=f"interaction_panel_{_ix_kind}",
             ) if _ix_ids else None
@@ -2747,7 +3382,7 @@ with tab_interacoes:
                 placeholder="Ex.: Abrir detalhes",
             )
         if st.button(
-            "Criar interação nesta página", type="primary",
+            "Criar nesta página", type="primary",
             key="create_interaction", disabled=not _ix_panels,
         ):
             try:
@@ -2756,48 +3391,53 @@ with tab_interacoes:
                     report_dir, page_id, _ix_kind, _ix_name, _ix_panels,
                     [part.strip() for part in _ix_labels_text.split(",") if part.strip()],
                 )
-                st.success(
-                    f"Interação criada: {_created_ix['name']} · "
-                    f"{len(_created_ix['bookmarks'])} bookmarks e "
-                    f"{len(_created_ix['triggers'])} botão(ões) gerados."
-                    + _backup_note
+                st.session_state["flow_component_created"] = True
+                st.session_state["flow_saved_any"] = True
+                _show_success(
+                    f"Pronto: {_created_ix['name']}. Os botões já nasceram "
+                    "na página — teste na prévia aqui embaixo e, no Power BI "
+                    "Desktop, clique segurando Ctrl." + _backup_note
                 )
                 st.rerun()
             except (OSError, ValueError) as error:
-                st.error(f"Não foi possível criar a interação: {error}")
+                _show_problem("Não deu para criar a interação", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
 
         st.divider()
-        st.markdown("**Interações desta página**")
+        st.markdown("**O que já existe nesta página**")
         if not _interactions:
-            st.caption("Nenhuma interação ainda. Crie a primeira acima.")
+            st.caption("Ainda não tem nenhum botão desses nesta página. Crie o primeiro acima — leva menos de um minuto.")
         else:
             for _ix in _interactions:
                 st.write(
                     f"- **{_ix['name']}** · {_ix.get('kind_label') or _ix['kind']} · "
-                    f"objetos: {', '.join(_ix.get('panel_labels') or [])} · "
+                    f"peças: {', '.join(_ix.get('panel_labels') or [])} · "
                     f"botões: {', '.join(_ix.get('button_labels') or [])}"
                 )
             _ix_by_interaction = {item["id"]: item for item in _interactions}
             _selected_ix_id = st.selectbox(
-                "Interação para testar, editar ou excluir",
+                "Escolha para testar clicando na prévia",
                 options=list(_ix_by_interaction),
                 format_func=lambda value: _ix_by_interaction[value]["name"],
                 key=f"selected_interaction_{page_id}",
             )
             _selected_ix = _ix_by_interaction[_selected_ix_id]
             if _ix_page is not None:
+                st.caption(
+                    "Prévia com as peças da sua página de verdade: clique nos "
+                    "botões azuis e veja aparecer e sumir, igual no relatório."
+                )
                 st.components.v1.html(
                     _interaction_preview_html(_ix_page, _selected_ix),
                     height=640,
                 )
-            with st.expander("Editar esta interação"):
+            with st.expander("Mudar ou excluir este botão (opcional)"):
                 _edit_name = st.text_input(
                     "Nome", value=_selected_ix["name"],
                     key=f"edit_ix_name_{_selected_ix_id}",
                 )
                 if _selected_ix["kind"] in ("abas", "passos"):
                     _edit_panels = st.multiselect(
-                        "Painéis, na ordem", options=_ix_ids,
+                        "Painéis, na ordem em que vão aparecer", options=_ix_ids,
                         default=[p for p in _selected_ix["panels"] if p in _ix_by_id],
                         format_func=_ix_label,
                         key=f"edit_ix_panels_{_selected_ix_id}",
@@ -2805,7 +3445,7 @@ with tab_interacoes:
                 else:
                     _current_panel = _selected_ix["panels"][0]
                     _edit_panel = st.selectbox(
-                        "Objeto/grupo que aparece e desaparece",
+                        "Peça que vai aparecer e sumir",
                         options=_ix_ids,
                         index=_ix_ids.index(_current_panel)
                         if _current_panel in _ix_ids else 0,
@@ -2814,13 +3454,13 @@ with tab_interacoes:
                     )
                     _edit_panels = [_edit_panel]
                 _edit_labels_text = st.text_input(
-                    "Nomes/texto, separado por vírgula (opcional)",
+                    "Nome de cada botão, separado por vírgula (opcional)",
                     value=", ".join(_selected_ix.get("labels") or []),
                     key=f"edit_ix_labels_{_selected_ix_id}",
                 )
                 _ix_edit_cols = st.columns(2)
                 if _ix_edit_cols[0].button(
-                    "Salvar e regenerar", key="update_interaction",
+                    "Salvar a mudança", key="update_interaction",
                     disabled=not _edit_panels,
                 ):
                     try:
@@ -2831,20 +3471,20 @@ with tab_interacoes:
                             [part.strip() for part in _edit_labels_text.split(",")
                              if part.strip()],
                         )
-                        st.success("Interação regenerada, sem duplicar." + _backup_note)
+                        _show_success("Mudança salva, sem duplicar botão." + _backup_note)
                         st.rerun()
                     except (OSError, ValueError) as error:
-                        st.error(f"Não foi possível editar: {error}")
+                        _show_problem("Não deu para editar", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
                 if _ix_edit_cols[1].button(
-                    "Excluir interação", key="delete_interaction",
+                    "Excluir este botão", key="delete_interaction",
                 ):
                     try:
                         _backup_note = _ix_backup()
                         _msg = delete_interaction(report_dir, _selected_ix_id)
-                        st.success(_msg + _backup_note)
+                        _show_success(_msg + _backup_note)
                         st.rerun()
                     except (OSError, ValueError) as error:
-                        st.error(f"Não foi possível excluir: {error}")
+                        _show_problem("Não deu para excluir", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
 
 
     # ------------------------------------------------------------------
@@ -2852,18 +3492,18 @@ with tab_interacoes:
     # Ele escolhe o cartão; a medida nasce pronta, sem escrever DAX.
     # ------------------------------------------------------------------
     st.divider()
-    st.subheader("Número contando (DAX) — cartão que conta do zero")
+    st.subheader("Número contando — o cartão conta do zero até o valor")
     st.caption(
-        "Escolha um cartão desta página e a ferramenta gera a medida "
-        "pronta: no BI, o número conta do zero até o valor real, rápido "
-        "no começo e devagar no fim. Você não escreve DAX nenhum — "
-        "só copia e cola no Power BI Desktop."
+        "Escolha um cartão desta página. A ferramenta escreve a fórmula "
+        "pronta e você só copia e cola no Power BI Desktop: ao abrir a "
+        "página, o número conta do zero até o valor de verdade, rápido "
+        "no começo e devagar no fim."
     )
     _dax_cards = page_cards(_ix_page) if _ix_inventory is not None else []
     if not _dax_cards:
         st.caption(
-            "Nenhum cartão KPI nesta página. Abra uma página com cartão "
-            "para gerar a medida dele."
+            "Esta página não tem cartão de número. Escolha outra página "
+            "na barra do lado, uma que tenha cartão, e volte aqui."
         )
     else:
         _dax_by_id = {card["id"]: card for card in _dax_cards}
@@ -2878,18 +3518,18 @@ with tab_interacoes:
         _dax_measures = _dax_card["measures"] or [_dax_card["label"]]
         with _dax_cols[1]:
             _dax_measure = st.selectbox(
-                "Medida que ele usa", options=_dax_measures,
+                "Número que o cartão mostra", options=_dax_measures,
                 key=f"dax_measure_{_dax_card_id}",
             )
         with _dax_cols[2]:
             _dax_format = st.selectbox(
-                "Formato", options=list(DAX_FORMATS),
+                "Como o número aparece", options=list(DAX_FORMATS),
                 format_func=lambda value: DAX_FORMATS[value],
                 key="dax_format",
             )
         with _dax_cols[3]:
             _dax_duration = st.slider(
-                "Duração (s)", min_value=0.6, max_value=2.5, value=1.2,
+                "Tempo contando (segundos)", min_value=0.6, max_value=2.5, value=1.2,
                 step=0.1, key="dax_duration",
             )
         _dax_palette = PALETTES.get(
@@ -2902,7 +3542,7 @@ with tab_interacoes:
         _dax_cols2 = st.columns([1, 1, 2])
         with _dax_cols2[0]:
             _dax_color = st.color_picker(
-                "Cor do número (segue o conceito)", value=_dax_default_color,
+                "Cor do número", value=_dax_default_color,
                 key=f"dax_color_{st.session_state.get('palette_choice', '')}",
             )
         with _dax_cols2[1]:
@@ -2926,7 +3566,7 @@ with tab_interacoes:
             .replace(" Bold", "").replace(" Semibold", ""),
         )
         with _dax_cols2[2]:
-            st.caption("Veja o efeito antes de colar:")
+            st.caption("Prévia do efeito, com valor de exemplo. No relatório conta até o seu número de verdade:")
             st.components.v1.html(
                 _count_up_preview_html(
                     _dax_format, float(_dax_duration), _dax_color,
@@ -2937,84 +3577,91 @@ with tab_interacoes:
                 ),
                 height=230,
             )
-        st.markdown(f"**Medida pronta: `{_dax_name}`**")
+        st.markdown(f"**Fórmula pronta para colar: {_dax_name}**")
+        st.caption("Você não precisa entender nem mudar nada aqui. Passe o mouse no canto do bloco para copiar.")
         st.code(_dax_text, language="sql")
         st.download_button(
-            "Baixar a medida (.dax)",
+            "Guardar a fórmula num arquivo",
             data=_dax_text.encode("utf-8"),
             file_name=f"{_dax_name}.dax",
             mime="text/plain",
             key="download_dax_countup",
             on_click="ignore",
-            help="O botão de copiar fica no canto do bloco de código acima.",
+            help="Se preferir copiar na hora, o botão de copiar fica no canto do bloco acima.",
         )
         st.markdown(
             "**Onde colar, em 3 passos:**\n"
             "1. No Power BI Desktop, clique com o botão direito na tabela "
-            "da medida e escolha **Nova medida**; apague o texto e cole "
-            "esta medida inteira (o botão de copiar fica no canto do "
-            "bloco acima).\n"
-            "2. Com a medida selecionada, em **Ferramentas de medida**, "
-            "ponha **Categoria de dados = URL da imagem**.\n"
-            "3. Arraste a medida nova para um cartão. Ao abrir a página, "
-            "o número conta do zero até o valor real."
+            "desse número e escolha **Nova medida**. Apague o texto que "
+            "aparecer e cole a fórmula inteira.\n"
+            "2. Com ela escolhida, em **Ferramentas de medida**, ponha "
+            "**Categoria de dados = URL da imagem**. Isso só avisa o Power BI "
+            "que a fórmula devolve um desenho animado.\n"
+            "3. Arraste essa medida nova para um cartão. Ao abrir a página, "
+            "o número conta do zero até o valor de verdade."
         )
-        _dax_tables = semantic_model_tables(report_dir)
-        if _dax_tables:
-            st.caption(
-                "Este projeto tem modelo semântico editável "
-                f"({len(_dax_tables)} tabela(s) em TMDL), mas gravar a "
-                "medida direto nele ainda não é o caminho seguro: a "
-                "tabela dona da medida e a categoria de dados quem "
-                "confirma é o Desktop. Por enquanto é copiar e colar, "
-                "como nos 3 passos acima."
-            )
-        else:
-            st.caption(
-                "Este projeto não tem modelo semântico editável aqui "
-                "do lado, então é copiar e colar no Desktop, como nos "
-                "3 passos acima."
-            )
-
+        st.caption(
+            "Por enquanto é copiar e colar, como nos 3 passos acima: quem "
+            "confirma a tabela certa é o Power BI Desktop, então a ferramenta "
+            "não grava a fórmula sozinha no seu modelo."
+        )
 
 with tab_json:
-    st.subheader("Levar e trazer o layout em JSON")
-    st.caption(
-        "Exportação completa: TODOS os objetos, qualquer tipo de gráfico, "
-        "com imagem/fundo embutido no JSON. Importar recria os arquivos."
+    _tab_intro(
+        "Quando precisar",
+        "Cópia completa do relatório",
+        "Baixe um arquivo só com tudo: páginas, gráficos de qualquer tipo, botões, cores e imagens. Serve para guardar, mandar para alguém ou trazer de volta depois.",
+        "clique em Baixar a cópia completa. Para voltar a uma cópia antiga, escolha o arquivo e clique em Trazer de volta.",
+        "A cópia é do seu projeto de verdade, do jeito que ele está agora — inclusive o rascunho da página aberta.",
     )
     try:
         _complete_document = build_complete_document(report_dir, drafts_by_page)
         _complete_json = json.dumps(
             _complete_document, ensure_ascii=False, indent=2
         ).encode("utf-8")
+        _complete_counts = _complete_document.get("counts") or {}
     except (OSError, ValueError) as _complete_error:
         _complete_json = None
-        st.error(f"Não foi possível montar a exportação completa: {_complete_error}")
+        _complete_counts = {}
+        _show_problem(
+            "Não deu para montar a cópia completa", _complete_error,
+            "Confira se o projeto está completo e tente de novo. Nada foi gravado.",
+        )
+    if _complete_json is not None:
+        _show_success(
+            "Cópia pronta para baixar: "
+            f"{_complete_counts.get('pages', 0)} "
+            f"{'página' if _complete_counts.get('pages', 0) == 1 else 'páginas'}, "
+            f"{_complete_counts.get('objects', 0)} peças, "
+            f"{_complete_counts.get('bookmarks', 0)} botões de mostrar/esconder e "
+            f"{_complete_counts.get('resources', 0)} imagens/fundos, tudo dentro do arquivo."
+        )
     _complete_cols = st.columns([1, 1.5, 1])
+    with _complete_cols[1]:
+        _complete_upload = st.file_uploader(
+            "Ou escolha uma cópia antiga para trazer de volta",
+            type=["json"],
+            key="complete_json_upload",
+            max_upload_size=50,
+            help="É o arquivo que você baixou aqui antes. Trazer de volta grava no projeto, com cópia de segurança antes.",
+        )
     with _complete_cols[0]:
         st.download_button(
-            "Exportar TODOS os objetos (JSON v2)",
+            "Baixar a cópia completa",
             data=_complete_json or b"{}",
             file_name=f"{report_dir.name}_completo.json",
             mime="application/json",
             key="download_complete_json",
             disabled=_complete_json is None,
+            type="secondary" if _complete_upload is not None else "primary",
             on_click="ignore",
-            help="Todos os objetos do BI, qualquer tipo de gráfico, com formatação, ação, grupo, bookmark, tema e imagem/fundo embutido em base64.",
-        )
-    with _complete_cols[1]:
-        _complete_upload = st.file_uploader(
-            "Exportação completa (.json v2)",
-            type=["json"],
-            key="complete_json_upload",
-            max_upload_size=50,
-            help="Importar grava nos arquivos PBIR (com backup), recriando imagem/fundo embutido. Objeto removido da lista é excluído.",
+            help="Um arquivo só, com tudo do relatório dentro, imagens incluídas.",
         )
     with _complete_cols[2]:
         if st.button(
-            "Importar completa e gravar",
+            "Trazer de volta e gravar",
             key="import_complete_json",
+            type="primary" if _complete_upload is not None else "secondary",
             disabled=_complete_upload is None,
         ):
             try:
@@ -3023,12 +3670,30 @@ with tab_json:
                 if backup_enabled:
                     _backup_note = f" Backup: {create_backup(report_dir)}"
                 _result = apply_complete_document(report_dir, _document)
-                st.success(
-                    f"Exportação completa gravada: {_result['written']}."
-                    + _backup_note
+                st.session_state["flow_saved_any"] = True
+                _show_success(
+                    "Cópia trazida de volta e gravada. Reabra o projeto no "
+                    "Power BI Desktop para conferir." + _backup_note
                 )
                 for _note in _result["notes"]:
-                    st.caption(_note)
+                    st.caption(_plain_text(_note))
                 st.rerun()
             except (OSError, ValueError) as error:
-                st.error(f"Não foi possível importar a exportação completa: {error}")
+                _show_problem(
+                    "Não deu para trazer essa cópia de volta", error,
+                    "Confira se o arquivo é a cópia completa baixada aqui e tente de novo.",
+                )
+    if _complete_upload is not None:
+        st.warning(
+            "Atenção antes de trazer de volta: o relatório fica do jeito da "
+            "cópia escolhida. Peça que não estiver na cópia sai do projeto. "
+            "A cópia de segurança de agora é guardada antes, se a opção "
+            "estiver ligada na barra do lado."
+        )
+    with st.expander("Detalhes técnicos da cópia"):
+        st.caption(
+            "O arquivo é um JSON completo do relatório: páginas, peças de "
+            "qualquer tipo, grupos, botões de mostrar/esconder, cores e "
+            "imagens dentro do próprio arquivo. Quem entende pode editar o "
+            "arquivo e trazer de volta aqui."
+        )
