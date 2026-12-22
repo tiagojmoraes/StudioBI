@@ -1,5 +1,7 @@
+import base64
 import html
 import json
+import mimetypes
 import math
 import re
 import shutil
@@ -538,7 +540,51 @@ def _card_props(container: Any, card: str) -> list[dict[str, Any]]:
     return []
 
 
-def _visual_format(document: dict[str, Any]) -> dict[str, Any]:
+def _image_data_uri(
+    document: dict[str, Any], report_dir: Path | None
+) -> tuple[str, str] | None:
+    """Imagem do objeto (recurso registrado) como data URI p/ o canvas.
+
+    O objeto de imagem aponta para o arquivo em
+    StaticResources/RegisteredResources via ResourcePackageItem.
+    Sem arquivo (ou grande demais), volta None e o canvas mostra o
+    bloco genérico, sem quebrar.
+    """
+    if report_dir is None:
+        return None
+    visual = document.get("visual") or {}
+    objects = visual.get("objects") or {}
+    general = _card_props(objects, "general")
+    image_url = general[0].get("imageUrl") if general else None
+    item_name = None
+    if isinstance(image_url, dict):
+        expr = image_url.get("expr")
+        if isinstance(expr, dict):
+            item = expr.get("ResourcePackageItem")
+            if isinstance(item, dict):
+                item_name = item.get("ItemName")
+    if not isinstance(item_name, str) or not item_name:
+        return None
+    safe_name = Path(item_name).name
+    if safe_name != item_name:
+        return None
+    path = report_dir / "StaticResources" / "RegisteredResources" / safe_name
+    try:
+        if not path.is_file() or path.stat().st_size > 5 * 1024 * 1024:
+            return None
+        data = path.read_bytes()
+    except OSError:
+        return None
+    mime = mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
+    if safe_name.casefold().endswith(".svg"):
+        mime = "image/svg+xml"
+    encoded = base64.b64encode(data).decode("ascii")
+    return f"data:{mime};base64,{encoded}", safe_name
+
+
+def _visual_format(
+    document: dict[str, Any], report_dir: Path | None = None
+) -> dict[str, Any]:
     """Formatação real gravada no visual.json, para a prévia desenhar igual.
 
     Lê fundo/borda/título de visualContainerObjects e legenda, rótulos,
@@ -673,6 +719,12 @@ def _visual_format(document: dict[str, Any]) -> dict[str, Any]:
     take("obj_text_color", text_card, "fontColor")
     take("obj_text_size", text_card, "fontSize")
     take("obj_text_font", text_card, "fontFamily")
+    # Imagem de verdade no canvas: o desenho/foto do recurso
+    # registrado, não um bloco escrito "Imagem".
+    if visual_type == "image":
+        image = _image_data_uri(document, report_dir)
+        if image is not None:
+            fmt["image_src"], fmt["image_name"] = image
     return fmt
 
 
@@ -804,7 +856,7 @@ def _load_pages(report_dir: Path) -> list[dict[str, Any]]:
                 "parent_group": document.get("parentGroupName"),
                 "is_hidden": bool(document.get("isHidden")),
                 "diagnostic": None,
-                "format": _visual_format(document),
+                "format": _visual_format(document, report_dir),
                 "document": document,
             })
 

@@ -24,6 +24,7 @@ from dax_workbench import (
 from layout_canvas import layout_canvas
 from objects_workbench import (
     CREATABLE,
+    SVG_COLOR_PRESETS,
     apply_complete_document,
     build_complete_document,
     coverage,
@@ -39,6 +40,10 @@ from objects_workbench import (
     list_uploaded_svgs,
     parse_complete_document,
     place_svg_image,
+    replace_svg_colors,
+    svg_colors,
+    svg_preset_mapping,
+    update_uploaded_svg,
     upload_svg,
     validate_svg,
 )
@@ -2283,11 +2288,94 @@ with tab_objetos:
 
         _uploaded_svgs = list_uploaded_svgs(report_dir)
         if _uploaded_svgs:
-            st.markdown("**SVGs já subidos** — reaproveite sem colar de novo")
+            st.markdown("**SVGs já subidos** — reaproveite ou troque a cor")
             st.caption(
                 "Colocar usa a página, posição e tamanho escolhidos "
-                "acima. Serve para levar o mesmo logo para outra página."
+                "acima. Editar troca a cor (azul hoje, roxo amanhã, "
+                "amarelo depois) ou o código, valendo para todas as "
+                "páginas que usam esse desenho."
             )
+
+            def _svg_edit_clear_keys() -> None:
+                for _key in list(st.session_state.keys()):
+                    if _key.startswith("svg_edit_color_"):
+                        del st.session_state[_key]
+
+            def _svg_edit_start(name: str, svg: str) -> None:
+                _svg_edit_clear_keys()
+                st.session_state.pop("svg_edit_error", None)
+                st.session_state["svg_edit"] = {
+                    "name": name, "base": svg, "map": {},
+                }
+                st.session_state["svg_edit_code"] = svg
+
+            def _svg_edit_cancel() -> None:
+                _svg_edit_clear_keys()
+                st.session_state.pop("svg_edit", None)
+                st.session_state.pop("svg_edit_code", None)
+                st.session_state.pop("svg_edit_error", None)
+
+            def _svg_edit_apply_map() -> None:
+                _state = st.session_state.get("svg_edit") or {}
+                st.session_state["svg_edit_code"] = replace_svg_colors(
+                    _state.get("base", ""), _state.get("map", {})
+                )
+
+            def _svg_edit_code_changed() -> None:
+                _state = st.session_state.get("svg_edit")
+                if not _state:
+                    return
+                _state["base"] = st.session_state.get("svg_edit_code", "")
+                _state["map"] = {}
+                _svg_edit_clear_keys()
+
+            def _svg_edit_color_changed(old: str, key: str) -> None:
+                _state = st.session_state.get("svg_edit")
+                if not _state:
+                    return
+                _state.setdefault("map", {})[old] = str(
+                    st.session_state.get(key, old)
+                ).upper()
+                _svg_edit_apply_map()
+
+            def _svg_edit_preset(principal: str, color: str) -> None:
+                _state = st.session_state.get("svg_edit")
+                if not _state or not principal:
+                    return
+                # Preset leva a cor principal e os tons dela
+                # (degradê, texto) junto; neutro não mexe.
+                _mapping = svg_preset_mapping(
+                    _state.get("base", ""), color
+                )
+                _state.setdefault("map", {}).update(_mapping)
+                for _old, _new in _mapping.items():
+                    st.session_state[
+                        f"svg_edit_color_{_old[1:]}"
+                    ] = _new.lower()
+                _svg_edit_apply_map()
+
+            def _svg_edit_save(name: str) -> None:
+                try:
+                    _backup = (
+                        f" Backup: {create_backup(report_dir)}"
+                        if backup_enabled else ""
+                    )
+                    _saved = update_uploaded_svg(
+                        report_dir, name,
+                        st.session_state.get("svg_edit_code", ""),
+                    )
+                except (OSError, ValueError) as error:
+                    st.session_state["svg_edit_error"] = (
+                        f"Não foi possível salvar o SVG: {error}"
+                    )
+                    return
+                st.session_state["svg_flash"] = (
+                    f"{_saved['file_name']} atualizado — vale para "
+                    "todas as páginas que usam esse desenho, posição "
+                    "e tamanho mantidos." + _backup
+                )
+                _svg_edit_cancel()
+
             _svg_grid = st.columns(4)
             for _index, _entry in enumerate(_uploaded_svgs):
                 with _svg_grid[_index % 4]:
@@ -2303,28 +2391,165 @@ with tab_objetos:
                     )
                     if _entry.get("diagnostic"):
                         st.warning(_entry["diagnostic"])
-                    elif st.button(
-                        "Colocar nesta página",
-                        key=f"place_svg_{_index}",
+                    else:
+                        if st.button(
+                            "Colocar nesta página",
+                            key=f"place_svg_{_index}",
+                        ):
+                            try:
+                                _svg_backup = (
+                                    f" Backup: {create_backup(report_dir)}"
+                                    if backup_enabled else ""
+                                )
+                                place_svg_image(
+                                    report_dir, _svg_page, _entry["name"],
+                                    x=float(_svg_x), y=float(_svg_y),
+                                    width=float(_svg_w),
+                                    height=float(_svg_h),
+                                )
+                                st.session_state["svg_flash"] = (
+                                    f"{_entry['name']} entrou na página "
+                                    f"{_svg_page_names.get(_svg_page, _svg_page)}."
+                                    + _svg_backup
+                                )
+                                st.rerun()
+                            except (OSError, ValueError) as error:
+                                st.error(
+                                    f"Não foi possível colocar: {error}"
+                                )
+                        st.button(
+                            "Editar cor/código",
+                            key=f"edit_svg_{_index}",
+                            on_click=_svg_edit_start,
+                            args=(_entry["name"], _entry["svg"]),
+                        )
+
+            _svg_edit_state = st.session_state.get("svg_edit")
+            _svg_edit_entry = next(
+                (entry for entry in _uploaded_svgs
+                 if _svg_edit_state
+                 and entry["name"] == _svg_edit_state.get("name")
+                 and entry.get("svg")),
+                None,
+            )
+            if _svg_edit_state and _svg_edit_entry is None:
+                _svg_edit_cancel()
+                _svg_edit_state = None
+            if _svg_edit_state and _svg_edit_entry is not None:
+                st.markdown(
+                    f"**Editando {_svg_edit_entry['name']}** — troque a "
+                    "cor nos seletores ou mexa no código"
+                )
+                _svg_edit_error = st.session_state.pop(
+                    "svg_edit_error", None
+                )
+                if _svg_edit_error:
+                    st.error(_svg_edit_error)
+                _svg_edit_base = _svg_edit_state.get("base", "")
+                _svg_edit_map = _svg_edit_state.get("map", {})
+                _svg_edit_colors = svg_colors(_svg_edit_base)
+                _svg_principal = next(
+                    (item["color"] for item in _svg_edit_colors
+                     if item["principal"]),
+                    "",
+                )
+                if _svg_principal:
+                    st.caption(
+                        "Cor principal do desenho: "
+                        f"{_svg_principal}. Clique num preset para "
+                        "trocar o desenho inteiro na hora (os tons dela vão junto):"
+                    )
+                    _preset_cols = st.columns(len(SVG_COLOR_PRESETS))
+                    for _preset_col, (_preset_name, _preset_color) in zip(
+                        _preset_cols, SVG_COLOR_PRESETS.items()
                     ):
-                        try:
-                            _svg_backup = (
-                                f" Backup: {create_backup(report_dir)}"
-                                if backup_enabled else ""
+                        _preset_col.button(
+                            f"● {_preset_name}",
+                            key=f"svg_preset_{_preset_name}",
+                            on_click=_svg_edit_preset,
+                            args=(_svg_principal, _preset_color),
+                        )
+                if _svg_edit_colors:
+                    st.caption(
+                        "Todas as cores do desenho — trocar no seletor "
+                        "troca em todo lugar onde ela aparece:"
+                    )
+                    _color_cols = st.columns(
+                        min(4, len(_svg_edit_colors))
+                    )
+                    for _color_index, _color_item in enumerate(
+                        _svg_edit_colors
+                    ):
+                        _old_color = _color_item["color"]
+                        _color_key = f"svg_edit_color_{_old_color[1:]}"
+                        with _color_cols[
+                            _color_index % len(_color_cols)
+                        ]:
+                            st.color_picker(
+                                f"{_old_color} · {_color_item['count']}×"
+                                + (" · principal"
+                                   if _color_item["principal"] else ""),
+                                value=_svg_edit_map.get(
+                                    _old_color, _old_color
+                                ).lower(),
+                                key=_color_key,
+                                on_change=_svg_edit_color_changed,
+                                args=(_old_color, _color_key),
                             )
-                            place_svg_image(
-                                report_dir, _svg_page, _entry["name"],
-                                x=float(_svg_x), y=float(_svg_y),
-                                width=float(_svg_w), height=float(_svg_h),
+                else:
+                    st.caption(
+                        "Esse desenho não declara cor própria "
+                        "(herda do lugar onde está)."
+                    )
+                _svg_edit_code = st.text_area(
+                    "Código do desenho (editável)",
+                    height=200,
+                    key="svg_edit_code",
+                    on_change=_svg_edit_code_changed,
+                    help=(
+                        "Mexeu no código? Saia da caixa para a prévia "
+                        "e os seletores conferirem de novo."
+                    ),
+                )
+                _svg_edit_checked = None
+                if _svg_edit_code.strip():
+                    try:
+                        _svg_edit_checked = validate_svg(_svg_edit_code)
+                    except ValueError as error:
+                        st.error(str(error))
+                    else:
+                        _edit_preview_cols = st.columns([1, 1])
+                        with _edit_preview_cols[0]:
+                            st.markdown(
+                                _svg_preview_html(
+                                    _svg_edit_checked["svg"]
+                                ),
+                                unsafe_allow_html=True,
                             )
-                            st.session_state["svg_flash"] = (
-                                f"{_entry['name']} entrou na página "
-                                f"{_svg_page_names.get(_svg_page, _svg_page)}."
-                                + _svg_backup
+                        with _edit_preview_cols[1]:
+                            st.success(
+                                "Prévia ao vivo: é assim que fica em "
+                                "todas as páginas ao salvar."
                             )
-                            st.rerun()
-                        except (OSError, ValueError) as error:
-                            st.error(f"Não foi possível colocar: {error}")
+                            st.caption(
+                                f"{_svg_edit_checked['width']:g} × "
+                                f"{_svg_edit_checked['height']:g} · "
+                                f"{_svg_edit_checked['size']} bytes."
+                            )
+                _svg_edit_actions = st.columns(2)
+                _svg_edit_actions[0].button(
+                    "Salvar desenho",
+                    type="primary",
+                    key="save_svg_edit",
+                    disabled=_svg_edit_checked is None,
+                    on_click=_svg_edit_save,
+                    args=(_svg_edit_entry["name"],),
+                )
+                _svg_edit_actions[1].button(
+                    "Cancelar edição",
+                    key="cancel_svg_edit",
+                    on_click=_svg_edit_cancel,
+                )
 
         with st.expander("Bookmarks, página, tema e recursos"):
             st.markdown("**Bookmarks**")

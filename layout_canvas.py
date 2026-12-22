@@ -123,15 +123,22 @@ _CSS = """
   background: currentColor; opacity: .16;
 }
 .canvas-preview-rows i:first-child { opacity: .34; }
-.canvas-object.shape, .canvas-object.textbox, .canvas-object.button {
+.canvas-object.shape, .canvas-object.textbox, .canvas-object.button,
+.canvas-object.image {
   padding: 0; border-color: transparent; box-shadow: none;
   background: transparent !important;
 }
 .canvas-object.shape.selected, .canvas-object.textbox.selected,
-.canvas-object.button.selected { border-color: var(--destaque, var(--c1)); }
+.canvas-object.button.selected,
+.canvas-object.image.selected { border-color: var(--destaque, var(--c1)); }
 .canvas-object.shape .canvas-object-preview,
 .canvas-object.textbox .canvas-object-preview,
-.canvas-object.button .canvas-object-preview { margin-top: 0; }
+.canvas-object.button .canvas-object-preview,
+.canvas-object.image .canvas-object-preview { margin-top: 0; }
+.canvas-image-img {
+  flex: 1; min-height: 0; width: 100%; height: 100%;
+  object-fit: contain; display: block; pointer-events: none;
+}
 .canvas-text-body { font-size: .92cqw; line-height: 1.25; overflow: hidden; }
 .canvas-shape-body { flex: 1; border-radius: .6cqw; background: var(--c1); }
 .canvas-button-body {
@@ -475,7 +482,17 @@ export default function (component) {
       if (fmt.obj_text_font) body.style.fontFamily = fontStack(fmt.obj_text_font)
       wrap.append(body)
     } else if (kind === "image") {
-      wrap.innerHTML = '<div class="canvas-image-body">Imagem</div>'
+      const fmt = fmtOf(item)
+      if (fmt.image_src) {
+        const img = document.createElement("img")
+        img.className = "canvas-image-img"
+        img.alt = fmt.image_name || item.label || "Imagem"
+        img.src = fmt.image_src
+        img.draggable = false
+        wrap.append(img)
+      } else {
+        wrap.innerHTML = '<div class="canvas-image-body">Imagem</div>'
+      }
     } else {
       wrap.innerHTML = '<div class="canvas-preview-rows">' +
         [58, 86, 44].map((w) => `<i style="width:${w}%"></i>`).join("") + "</div>"
@@ -579,7 +596,7 @@ export default function (component) {
       if (stack) labelNode.style.fontFamily = stack
       if (fmt.title_align) labelNode.style.textAlign = String(fmt.title_align).toLowerCase()
       const kind = kindOf(item)
-      labelNode.hidden = kind === "textbox" || kind === "button" || kind === "shape" ||
+      labelNode.hidden = kind === "textbox" || kind === "button" || kind === "shape" || kind === "image" ||
         fmt.title_show === false ||
         (kind === "card" && fmt.card_label_show === false)
     }
@@ -622,7 +639,7 @@ export default function (component) {
     } else {
       label.textContent = item.label
     }
-    if (kind === "textbox" || kind === "button" || kind === "shape") label.hidden = true
+    if (kind === "textbox" || kind === "button" || kind === "shape" || kind === "image") label.hidden = true
     const badge = document.createElement("span")
     badge.className = "canvas-object-selected"
     badge.textContent = "✓"

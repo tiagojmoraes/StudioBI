@@ -1728,6 +1728,251 @@ def validate_svg(svg_text: str) -> dict[str, Any]:
     }
 
 
+# Presets rápidos de cor principal: ele clica e o desenho inteiro
+# troca, sem abrir o código. Azul hoje, roxo amanhã, amarelo depois.
+SVG_COLOR_PRESETS: dict[str, str] = {
+    "Azul": "#2563EB",
+    "Roxo": "#7C3AED",
+    "Amarelo": "#FACC15",
+    "Verde neon": "#39FF14",
+    "Vermelho": "#EF4444",
+}
+
+_SVG_NAMED_COLORS = {
+    "black": "#000000", "silver": "#C0C0C0", "gray": "#808080",
+    "grey": "#808080", "white": "#FFFFFF", "maroon": "#800000",
+    "red": "#FF0000", "purple": "#800080", "fuchsia": "#FF00FF",
+    "magenta": "#FF00FF", "green": "#008000", "lime": "#00FF00",
+    "olive": "#808000", "yellow": "#FFFF00", "navy": "#000080",
+    "blue": "#0000FF", "teal": "#008080", "aqua": "#00FFFF",
+    "cyan": "#00FFFF", "orange": "#FFA500", "pink": "#FFC0CB",
+    "gold": "#FFD700", "brown": "#A52A2A", "violet": "#EE82EE",
+    "indigo": "#4B0082", "coral": "#FF7F50", "salmon": "#FA8072",
+    "khaki": "#F0E68C", "beige": "#F5F5DC", "ivory": "#FFFFF0",
+    "turquoise": "#40E0D0", "skyblue": "#87CEEB",
+    "royalblue": "#4169E1", "darkblue": "#00008B",
+    "darkgreen": "#006400", "darkred": "#8B0000",
+    "lightblue": "#ADD8E6", "lightgreen": "#90EE90",
+    "hotpink": "#FF69B4", "deeppink": "#FF1493",
+    "limegreen": "#32CD32", "forestgreen": "#228B22",
+    "steelblue": "#4682B4", "slategray": "#708090",
+    "slategrey": "#708090", "dimgray": "#696969",
+    "dimgrey": "#696969", "whitesmoke": "#F5F5F5",
+    "rebeccapurple": "#663399",
+}
+
+# Só estes atributos carregam cor do desenho. id/href/class ficam de
+# fora para um "#abc" de referência de gradiente não virar "cor".
+_SVG_COLOR_ATTRS = (
+    "fill", "stroke", "stop-color", "color", "flood-color",
+    "lighting-color", "background", "background-color",
+    "border-color", "outline-color", "text-decoration-color",
+    "caret-color", "column-rule-color",
+)
+_SVG_COLOR_TOKEN = re.compile(
+    r"#[0-9a-fA-F]{8}\b|#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{4}\b"
+    r"|#[0-9a-fA-F]{3}\b"
+    r"|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}"
+    r"(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)"
+    r"|\b(?:" + "|".join(sorted(_SVG_NAMED_COLORS, key=len, reverse=True)) + r")\b",
+    re.I,
+)
+_SVG_ATTR_VALUE = re.compile(
+    r"\b(" + "|".join(_SVG_COLOR_ATTRS + ("style",)) +
+    r")\s*=\s*(\"[^\"]*\"|'[^']*')",
+    re.I,
+)
+_SVG_STYLE_BLOCK = re.compile(
+    r"(<style\b[^>]*>)(.*?)(</style\s*>)", re.I | re.S
+)
+
+
+def _normalize_svg_color(token: str) -> str | None:
+    """Token de cor do desenho -> #RRGGBB maiúsculo (ou None)."""
+    raw = token.strip()
+    if raw.startswith("#"):
+        digits = raw[1:]
+        if len(digits) in (3, 4):
+            digits = "".join(char * 2 for char in digits[:3])
+        elif len(digits) == 8:
+            digits = digits[:6]
+        elif len(digits) != 6:
+            return None
+        return "#" + digits.upper()
+    match = re.fullmatch(
+        r"rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})"
+        r"(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)",
+        raw, re.I,
+    )
+    if match:
+        parts = [min(255, int(match.group(index))) for index in (1, 2, 3)]
+        return "#%02X%02X%02X" % tuple(parts)
+    return _SVG_NAMED_COLORS.get(raw.casefold())
+
+
+def _svg_color_segments(svg_text: str) -> list[tuple[int, int]]:
+    """Trechos do código onde cor pode morar: atributo de cor/estilo
+    e bloco <style>. Texto visível e id/href ficam de fora."""
+    segments: list[tuple[int, int]] = []
+    for match in _SVG_ATTR_VALUE.finditer(svg_text):
+        quoted = match.group(2)
+        start = match.start(2) + 1
+        segments.append((start, start + len(quoted) - 2))
+    for match in _SVG_STYLE_BLOCK.finditer(svg_text):
+        segments.append((match.start(2), match.end(2)))
+    return sorted(segments)
+
+
+def svg_colors(svg_text: str) -> list[dict[str, Any]]:
+    """Cores que o desenho usa, da mais usada para a menos usada.
+
+    Cada uma vira um seletor de cor na tela: trocar ali troca a cor
+    no desenho inteiro, sem ele mexer no código. A primeira cor
+    "viva" (não cinza/preto/branco) é a principal, alvo dos presets.
+    """
+    counts: dict[str, int] = {}
+    order: dict[str, int] = {}
+    for start, end in _svg_color_segments(svg_text):
+        segment = re.sub(
+            r"url\([^)]*\)", "", svg_text[start:end], flags=re.I
+        )
+        for token in _SVG_COLOR_TOKEN.findall(segment):
+            color = _normalize_svg_color(token)
+            if color is None:
+                continue
+            if color not in order:
+                order[color] = len(order)
+            counts[color] = counts.get(color, 0) + 1
+    ranked = sorted(counts, key=lambda c: (-counts[c], order[c]))
+
+    def vivid(color: str) -> bool:
+        parts = [int(color[index:index + 2], 16) for index in (1, 3, 5)]
+        return max(parts) - min(parts) > 30
+
+    principal = next((c for c in ranked if vivid(c)), ranked[0] if ranked else None)
+    return [
+        {"color": color, "count": counts[color],
+         "principal": color == principal}
+        for color in ranked
+    ]
+
+
+def svg_preset_mapping(svg_text: str, preset_color: str) -> dict[str, str]:
+    """Preset de cor principal levando os tons dela junto.
+
+    Emblema amarelo tem o amarelo principal, o degradê claro e o
+    texto em outro amarelo: trocar só o principal deixaria o resto
+    amarelo. Cores vivas da mesma família (matiz perto) giram para
+    o matiz do preset mantendo claro/escuro; neutro (preto, branco,
+    cinza) não mexe.
+    """
+    import colorsys
+
+    preset = _normalize_svg_color(preset_color)
+    colors = svg_colors(svg_text)
+    principal = next(
+        (item["color"] for item in colors if item["principal"]), None
+    )
+    if not preset or not principal:
+        return {}
+    if preset == principal:
+        return {}
+
+    def hls(color: str) -> tuple[float, float, float]:
+        parts = [int(color[index:index + 2], 16) / 255
+                 for index in (1, 3, 5)]
+        return colorsys.rgb_to_hls(*parts)
+
+    principal_hue, _, principal_sat = hls(principal)
+    preset_hue, _, _ = hls(preset)
+    mapping: dict[str, str] = {}
+    for item in colors:
+        color = item["color"]
+        hue, lightness, saturation = hls(color)
+        if saturation < 0.12:
+            continue
+        distance = abs(hue - principal_hue)
+        distance = min(distance, 1 - distance)
+        if color != principal and distance > 0.125:  # ~45 graus
+            continue
+        if color == principal:
+            mapping[color] = preset
+            continue
+        red, green, blue = colorsys.hls_to_rgb(
+            preset_hue, lightness, max(saturation, principal_sat * 0.7)
+        )
+        mapping[color] = "#%02X%02X%02X" % (
+            round(red * 255), round(green * 255), round(blue * 255)
+        )
+    return mapping
+
+
+def replace_svg_colors(
+    svg_text: str, mapping: dict[str, str]
+) -> str:
+    """Troca cores do desenho inteiro de uma vez, sem efeito dominó.
+
+    Azul->roxo e roxo->amarelo no mesmo salvar não podem se
+    contaminar: cada cor vira um marcador temporário e só no fim
+    entra a cor nova. Alfa de #RRGGBBAA é preservado.
+    """
+    normalized: dict[str, str] = {}
+    for old, new in mapping.items():
+        old_color = _normalize_svg_color(str(old))
+        new_color = _normalize_svg_color(str(new))
+        if old_color and new_color and old_color != new_color:
+            normalized[old_color] = new_color
+    if not normalized:
+        return svg_text
+    placeholders = {
+        color: f"\x00studiobi-cor-{index}\x00"
+        for index, color in enumerate(normalized)
+    }
+
+    def swap_segment(segment: str) -> str:
+        # url(#gradiente) não é cor: protege antes de trocar.
+        protected: list[str] = []
+
+        def keep(match: re.Match[str]) -> str:
+            protected.append(match.group(0))
+            return f"\x00studiobi-url-{len(protected) - 1}\x00"
+
+        segment = re.sub(r"url\([^)]*\)", keep, segment, flags=re.I)
+
+        def replace(match: re.Match[str]) -> str:
+            token = match.group(0)
+            color = _normalize_svg_color(token)
+            if color is None or color not in placeholders:
+                return token
+            alpha = ""
+            if token.startswith("#") and len(token) == 9:
+                alpha = token[7:].upper()
+            elif token.startswith("#") and len(token) == 5:
+                alpha = token[4] * 2
+            return placeholders[color] + alpha
+
+        segment = _SVG_COLOR_TOKEN.sub(replace, segment)
+        for index, original in enumerate(protected):
+            segment = segment.replace(
+                f"\x00studiobi-url-{index}\x00", original
+            )
+        return segment
+
+    pieces: list[str] = []
+    cursor = 0
+    for start, end in _svg_color_segments(svg_text):
+        if start < cursor:  # trecho dentro de outro já tratado
+            continue
+        pieces.append(svg_text[cursor:start])
+        pieces.append(swap_segment(svg_text[start:end]))
+        cursor = end
+    pieces.append(svg_text[cursor:])
+    text = "".join(pieces)
+    for color, placeholder in placeholders.items():
+        text = text.replace(placeholder, normalized[color])
+    return text
+
+
 def _svg_file_name(name: str) -> str:
     """Nome que ele deu -> arquivo seguro (Logo da Empresa.svg)."""
     raw = str(name or "").strip()
@@ -1898,6 +2143,39 @@ def upload_svg(
     }
 
 
+def update_uploaded_svg(
+    report_dir: Path,
+    file_name: str,
+    svg_text: str,
+) -> dict[str, Any]:
+    """Substitui o desenho de um SVG já subido, no mesmo arquivo.
+
+    Vale para todas as páginas que usam esse SVG (o objeto aponta
+    para o arquivo), mantendo posição e tamanho de cada objeto.
+    Mesma validação de segurança do colar: script/link externo não
+    entra nem editando.
+    """
+    checked = validate_svg(svg_text)
+    report_dir = report_dir.expanduser().resolve()
+    safe_name = PurePosixPath(str(file_name)).name
+    if safe_name != str(file_name) or not safe_name.casefold().endswith(".svg"):
+        raise ValueError(f"Nome de SVG inválido: {file_name}")
+    target = (
+        report_dir / "StaticResources" / "RegisteredResources" / safe_name
+    )
+    if not target.is_file():
+        raise FileNotFoundError(f"SVG não encontrado no projeto: {safe_name}")
+    target.write_text(checked["svg"], encoding="utf-8")
+    _register_resource(report_dir, safe_name)
+    return {
+        "file_name": safe_name,
+        "size": checked["size"],
+        "width": checked["width"],
+        "height": checked["height"],
+        "colors": svg_colors(checked["svg"]),
+    }
+
+
 def list_uploaded_svgs(report_dir: Path) -> list[dict[str, Any]]:
     """SVGs já no projeto, para reaproveitar sem colar de novo."""
     report_dir = report_dir.expanduser().resolve()
@@ -1927,6 +2205,7 @@ def list_uploaded_svgs(report_dir: Path) -> list[dict[str, Any]]:
                 "svg": checked["svg"],
                 "width": checked["width"],
                 "height": checked["height"],
+                "colors": svg_colors(checked["svg"]),
             })
         except (OSError, ValueError) as error:
             entry["diagnostic"] = str(error)
