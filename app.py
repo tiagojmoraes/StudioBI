@@ -13,6 +13,13 @@ from interactions_workbench import (
     list_interactions,
     update_interaction,
 )
+from dax_workbench import (
+    FORMATS as DAX_FORMATS,
+    build_count_up_dax,
+    measure_name_for,
+    page_cards,
+    semantic_model_tables,
+)
 from layout_canvas import layout_canvas
 from objects_workbench import (
     CREATABLE,
@@ -1150,6 +1157,60 @@ def _interaction_demo_html(kind: str) -> str:
         setTimeout(() => runStep(index + 1), delay);
       }}
       runStep(0);
+    </script>
+    """
+
+
+def _count_up_preview_html(
+    fmt: str, duration: float, color: str, label: str, font_size: int,
+    surface: str, muted: str,
+) -> str:
+    """Prévia do número contando, em loop, com valor de exemplo."""
+    examples = {
+        "mimil": (41200000, "mi"),
+        "moeda": (41200000, "moeda"),
+        "percentual": (0.684, "pct"),
+        "numero": (1234, "int"),
+    }
+    final, mode = examples.get(fmt, examples["mimil"])
+    safe_label = _esc(label)
+    return f"""
+    <div style="font-family:'Segoe UI',system-ui,sans-serif;background:{surface};
+      border:1.5px solid rgba(120,130,180,.35);border-radius:20px;
+      padding:26px 20px 20px;text-align:center;max-width:420px;margin:0 auto">
+      <div id="countup-value" style="color:{color};font-size:{font_size}px;
+        font-weight:650;font-variant-numeric:tabular-nums;line-height:1.1">0</div>
+      <div style="color:{muted};font-size:15px;margin-top:10px">{safe_label}</div>
+      <div style="color:{muted};font-size:12px;margin-top:14px">
+        Prévia com valor de exemplo — no BI conta até o valor real da medida.</div>
+    </div>
+    <script>
+      const el = document.getElementById('countup-value');
+      const finalValue = {final};
+      const mode = '{mode}';
+      const durationMs = {int(duration * 1000)};
+      const fmtPt = (v, dec) => v.toLocaleString('pt-BR',
+        {{minimumFractionDigits: dec, maximumFractionDigits: dec}});
+      function formatValue(v) {{
+        if (mode === 'pct') return fmtPt(v * 100, 1) + '%';
+        if (mode === 'int') return fmtPt(Math.round(v), 0);
+        const prefix = mode === 'moeda' ? 'R$ ' : '';
+        if (Math.abs(finalValue) >= 1000000) return prefix + fmtPt(v / 1000000, 2) + ' Mi';
+        if (Math.abs(finalValue) >= 1000) return prefix + fmtPt(v / 1000, 2) + ' Mil';
+        return prefix + fmtPt(v, 0);
+      }}
+      function run() {{
+        const start = performance.now();
+        function frame(now) {{
+          const t = Math.min((now - start) / durationMs, 1);
+          const eased = 1 - Math.pow(1 - t, 3);
+          el.textContent = formatValue(finalValue * eased);
+          if (t < 1) requestAnimationFrame(frame);
+          else setTimeout(run, 1600);
+        }}
+        requestAnimationFrame(frame);
+      }}
+      run();
     </script>
     """
 
@@ -2395,6 +2456,136 @@ with tab_interacoes:
                         st.rerun()
                     except (OSError, ValueError) as error:
                         st.error(f"Não foi possível excluir: {error}")
+
+
+    # ------------------------------------------------------------------
+    # Número contando (DAX): o cartão conta do zero até o valor.
+    # Ele escolhe o cartão; a medida nasce pronta, sem escrever DAX.
+    # ------------------------------------------------------------------
+    st.divider()
+    st.subheader("Número contando (DAX) — cartão que conta do zero")
+    st.caption(
+        "Escolha um cartão desta página e a ferramenta gera a medida "
+        "pronta: no BI, o número conta do zero até o valor real, rápido "
+        "no começo e devagar no fim. Você não escreve DAX nenhum — "
+        "só copia e cola no Power BI Desktop."
+    )
+    _dax_cards = page_cards(_ix_page) if _ix_inventory is not None else []
+    if not _dax_cards:
+        st.caption(
+            "Nenhum cartão KPI nesta página. Abra uma página com cartão "
+            "para gerar a medida dele."
+        )
+    else:
+        _dax_by_id = {card["id"]: card for card in _dax_cards}
+        _dax_cols = st.columns([2, 2, 1, 1])
+        with _dax_cols[0]:
+            _dax_card_id = st.selectbox(
+                "Cartão desta página", options=list(_dax_by_id),
+                format_func=lambda value: _dax_by_id[value]["label"],
+                key=f"dax_card_{page_id}",
+            )
+        _dax_card = _dax_by_id[_dax_card_id]
+        _dax_measures = _dax_card["measures"] or [_dax_card["label"]]
+        with _dax_cols[1]:
+            _dax_measure = st.selectbox(
+                "Medida que ele usa", options=_dax_measures,
+                key=f"dax_measure_{_dax_card_id}",
+            )
+        with _dax_cols[2]:
+            _dax_format = st.selectbox(
+                "Formato", options=list(DAX_FORMATS),
+                format_func=lambda value: DAX_FORMATS[value],
+                key="dax_format",
+            )
+        with _dax_cols[3]:
+            _dax_duration = st.slider(
+                "Duração (s)", min_value=0.6, max_value=2.5, value=1.2,
+                step=0.1, key="dax_duration",
+            )
+        _dax_palette = PALETTES.get(
+            st.session_state.get("palette_choice", ""), {}
+        )
+        _dax_default_color = (
+            _dax_palette.get("card_foreground")
+            or _dax_palette.get("foreground") or "#14245A"
+        )
+        _dax_cols2 = st.columns([1, 1, 2])
+        with _dax_cols2[0]:
+            _dax_color = st.color_picker(
+                "Cor do número (segue o conceito)", value=_dax_default_color,
+                key=f"dax_color_{st.session_state.get('palette_choice', '')}",
+            )
+        with _dax_cols2[1]:
+            _dax_size = st.slider(
+                "Tamanho do número", min_value=28, max_value=72, value=46,
+                step=2, key="dax_size",
+            )
+        _dax_label = _dax_measure
+        _dax_name = measure_name_for(_dax_card["label"], _dax_measure)
+        _dax_text = build_count_up_dax(
+            measure_name=_dax_name,
+            measure_ref=f"[{_dax_measure}]",
+            label=_dax_label,
+            fmt=_dax_format,
+            duration=float(_dax_duration),
+            color=_dax_color,
+            label_color=_dax_palette.get("card_muted")
+            or _dax_palette.get("muted") or "#7C86AD",
+            font_size=int(_dax_size),
+            font_family=_dax_palette.get("number_font", "Segoe UI")
+            .replace(" Bold", "").replace(" Semibold", ""),
+        )
+        with _dax_cols2[2]:
+            st.caption("Veja o efeito antes de colar:")
+            st.components.v1.html(
+                _count_up_preview_html(
+                    _dax_format, float(_dax_duration), _dax_color,
+                    _dax_label, int(_dax_size),
+                    _dax_palette.get("surface", "#FFFFFF"),
+                    _dax_palette.get("card_muted")
+                    or _dax_palette.get("muted") or "#7C86AD",
+                ),
+                height=230,
+            )
+        st.markdown(f"**Medida pronta: `{_dax_name}`**")
+        st.code(_dax_text, language="sql")
+        st.download_button(
+            "Baixar a medida (.dax)",
+            data=_dax_text.encode("utf-8"),
+            file_name=f"{_dax_name}.dax",
+            mime="text/plain",
+            key="download_dax_countup",
+            on_click="ignore",
+            help="O botão de copiar fica no canto do bloco de código acima.",
+        )
+        st.markdown(
+            "**Onde colar, em 3 passos:**\n"
+            "1. No Power BI Desktop, clique com o botão direito na tabela "
+            "da medida e escolha **Nova medida**; apague o texto e cole "
+            "esta medida inteira (o botão de copiar fica no canto do "
+            "bloco acima).\n"
+            "2. Com a medida selecionada, em **Ferramentas de medida**, "
+            "ponha **Categoria de dados = URL da imagem**.\n"
+            "3. Arraste a medida nova para um cartão. Ao abrir a página, "
+            "o número conta do zero até o valor real."
+        )
+        _dax_tables = semantic_model_tables(report_dir)
+        if _dax_tables:
+            st.caption(
+                "Este projeto tem modelo semântico editável "
+                f"({len(_dax_tables)} tabela(s) em TMDL), mas gravar a "
+                "medida direto nele ainda não é o caminho seguro: a "
+                "tabela dona da medida e a categoria de dados quem "
+                "confirma é o Desktop. Por enquanto é copiar e colar, "
+                "como nos 3 passos acima."
+            )
+        else:
+            st.caption(
+                "Este projeto não tem modelo semântico editável aqui "
+                "do lado, então é copiar e colar no Desktop, como nos "
+                "3 passos acima."
+            )
 
 
 with tab_json:
