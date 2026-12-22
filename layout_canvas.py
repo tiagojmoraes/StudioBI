@@ -123,12 +123,22 @@ _CSS = """
   background: currentColor; opacity: .16;
 }
 .canvas-preview-rows i:first-child { opacity: .34; }
-.canvas-text-body { font-size: .92cqw; line-height: 1.45; overflow: hidden; }
-.canvas-shape-body { flex: 1; border-radius: .6cqw; background: var(--c1); opacity: .85; }
+.canvas-object.shape, .canvas-object.textbox, .canvas-object.button {
+  padding: 0; border-color: transparent; box-shadow: none;
+  background: transparent !important;
+}
+.canvas-object.shape.selected, .canvas-object.textbox.selected,
+.canvas-object.button.selected { border-color: var(--destaque, var(--c1)); }
+.canvas-object.shape .canvas-object-preview,
+.canvas-object.textbox .canvas-object-preview,
+.canvas-object.button .canvas-object-preview { margin-top: 0; }
+.canvas-text-body { font-size: .92cqw; line-height: 1.25; overflow: hidden; }
+.canvas-shape-body { flex: 1; border-radius: .6cqw; background: var(--c1); }
 .canvas-button-body {
-  margin: auto; padding: .55cqw 1.4cqw; border-radius: .5cqw;
-  background: var(--c1); color: #fff; font-size: .85cqw; font-weight: 600;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 92%;
+  flex: 1; display: flex; align-items: center; justify-content: center;
+  border-radius: .5cqw; background: var(--c1); color: #fff;
+  font-size: .85cqw; font-weight: 600; overflow: hidden;
+  white-space: nowrap; text-overflow: ellipsis;
 }
 .canvas-image-body {
   flex: 1; display: flex; align-items: center; justify-content: center;
@@ -161,7 +171,7 @@ _CSS = """
   background: var(--destaque, var(--c1)); color: #fff;
   font-size: .45cqw; font-weight: 650; pointer-events: none;
 }
-.canvas-object-selected[hidden] { display: none; }
+.canvas-object-selected[hidden], .canvas-object-label[hidden] { display: none !important; }
 .canvas-object.chart .canvas-object-label { padding: 0 .45cqw; }
 .canvas-resize-handle {
   position: absolute; right: 0; bottom: 0; width: .85cqw; height: .85cqw;
@@ -222,6 +232,12 @@ export default function (component) {
     stage.style.backgroundImage =
       `radial-gradient(circle at 20% 20%, ${palette.accent}22, transparent 34%), ` +
       `radial-gradient(circle at 80% 70%, ${palette.secondary}88, transparent 42%)`
+    stage.style.backgroundSize = "100% 100%"
+  } else if (palette.glass) {
+    stage.style.backgroundImage =
+      `radial-gradient(circle at 82% 8%, ${palette.accent}1f, transparent 34%), ` +
+      `radial-gradient(circle at 8% 92%, ${(palette.colors||[])[1] || palette.accent}1f, transparent 36%), ` +
+      `linear-gradient(135deg, ${palette.background}, #F7F8FE 55%, ${palette.background})`
     stage.style.backgroundSize = "100% 100%"
   } else {
     stage.style.backgroundSize = "100% 100%"
@@ -413,11 +429,51 @@ export default function (component) {
       wrap.innerHTML = '<div class="canvas-preview-rows">' +
         [92, 76, 84, 64, 72].map((w) => `<i style="width:${w}%"></i>`).join("") + "</div>"
     } else if (kind === "textbox") {
-      wrap.innerHTML = `<div class="canvas-text-body">${item.label}</div>`
+      const fmt = fmtOf(item)
+      const body = document.createElement("div")
+      body.className = "canvas-text-body"
+      body.style.textAlign = String(fmt.text_align || "left").toLowerCase()
+      const runs = Array.isArray(fmt.text_runs) && fmt.text_runs.length
+        ? fmt.text_runs : [{ value: item.label }]
+      for (const run of runs) {
+        const span = document.createElement("span")
+        span.textContent = run.value || ""
+        if (run.color) span.style.color = run.color
+        if (run.font) span.style.fontFamily = fontStack(run.font)
+        if (run.size) span.style.fontSize = ptCqw(run.size, 14)
+        if (run.italic) span.style.fontStyle = "italic"
+        if (run.bold) span.style.fontWeight = "700"
+        body.append(span)
+      }
+      wrap.append(body)
     } else if (kind === "shape") {
-      wrap.innerHTML = '<div class="canvas-shape-body"></div>'
+      const fmt = fmtOf(item)
+      const body = document.createElement("div")
+      body.className = "canvas-shape-body"
+      const fill = fmt.shape_fill || "var(--c1)"
+      const transparency = clamp(Number(fmt.shape_transparency) || 0, 0, 100)
+      body.style.background = transparency > 0 && String(fill).startsWith("#")
+        ? `color-mix(in srgb, ${fill} ${100 - transparency}%, transparent)`
+        : fill
+      const shapeHeightCqw = Math.min(Number(positions[item.id]?.height) || 60, Number(positions[item.id]?.width) || 60) / pageWidth * 100
+      body.style.borderRadius = /oval|circle/i.test(String(fmt.shape_type || ""))
+        ? "50%" : `${Math.min(1.25, shapeHeightCqw * 0.45).toFixed(3)}cqw`
+      if (fmt.line_show && fmt.line_color) {
+        body.style.border = `1px solid ${fmt.line_color}`
+        body.style.boxSizing = "border-box"
+      }
+      wrap.append(body)
     } else if (kind === "button") {
-      wrap.innerHTML = `<div class="canvas-button-body">${item.label}</div>`
+      const fmt = fmtOf(item)
+      const body = document.createElement("div")
+      body.className = "canvas-button-body"
+      body.textContent = fmt.obj_text || item.label
+      body.style.background = fmt.fill_show === false
+        ? "transparent" : (fmt.shape_fill || "var(--c1)")
+      if (fmt.obj_text_color) body.style.color = fmt.obj_text_color
+      if (fmt.obj_text_size) body.style.fontSize = ptCqw(fmt.obj_text_size, 12)
+      if (fmt.obj_text_font) body.style.fontFamily = fontStack(fmt.obj_text_font)
+      wrap.append(body)
     } else if (kind === "image") {
       wrap.innerHTML = '<div class="canvas-image-body">Imagem</div>'
     } else {

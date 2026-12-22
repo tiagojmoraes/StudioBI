@@ -62,6 +62,13 @@ CREATABLE = {
     "pageNavigator": "Índice de páginas",
     "bookmarkNavigator": "Índice de bookmarks",
     "visualGroup": "Grupo",
+    # Kit V35 Vidro (vídeo): nasce agrupado, forma+texto+botão.
+    "kit_menu_lateral": "Kit V35 · Menu lateral azul-marinho",
+    "kit_boas_vindas": "Kit V35 · Título de boas-vindas",
+    "kit_kpi_vidro": "Kit V35 · Cartão KPI de vidro",
+    "kit_painel_escuro": "Kit V35 · Painel escuro de destaque",
+    "kit_anel_percentual": "Kit V35 · Anel de percentual",
+    "kit_cartao_pessoa": "Kit V35 · Cartão de pessoa/equipe",
 }
 
 _NAME_RE = re.compile(r"^[\w-]+$")
@@ -1165,6 +1172,274 @@ def _new_id(report_dir: Path, prefix: str) -> str:
             return candidate
 
 
+# --- Kit V35 Vidro -------------------------------------------------
+# Componentes do vídeo que o Power BI consegue de verdade, gravados
+# como objetos PBIR agrupados (forma + texto + botão com ação).
+# O que o BI não faz: vidro desfocado, animação circular ao trocar
+# de página e hover que levanta o cartão. Aproximação: fundo branco
+# semitransparente, borda clara, canto bem redondo, sombra do tema.
+_V35 = {
+    "navy": "#101E4A", "navy2": "#16265C", "blue": "#2F6BFF",
+    "mint": "#19C39C", "amber": "#FFB13B", "lilac": "#7C6CF0",
+    "ink": "#14245A", "muted": "#7C86AD", "line": "#D9DFF5",
+    "white": "#FFFFFF",
+}
+
+
+def _kit_doc(report_dir, page_id, group_id, z, visual_type,
+             x, y, width, height, *, objects=None, background=None,
+             transparency=0, border=None, radius=24, action=None):
+    object_id = _new_id(report_dir, "studiobi")
+    container: dict[str, Any] = {
+        "title": [{"properties": {"show": _literal("false")}}],
+        "visualHeader": [{"properties": {"show": _literal("false")}}],
+    }
+    if background:
+        container["background"] = [{"properties": {
+            "show": _literal("true"),
+            "color": _literal_color(background),
+            "transparency": _literal(f"{transparency}D"),
+        }}]
+    if border:
+        container["border"] = [{"properties": {
+            "show": _literal("true"),
+            "color": _literal_color(border),
+            "width": _literal("1D"),
+            "radius": _literal(f"{radius}D"),
+        }}]
+    if action:
+        container["visualLink"] = [{"properties": {
+            "show": _literal("true"),
+            "type": _literal("'PageNavigation'"),
+            "navigationSection": _literal(f"'{action}'"),
+        }}]
+    document = {
+        "$schema": _schema_of(report_dir),
+        "name": object_id,
+        "position": {"x": x, "y": y, "z": z, "width": width,
+                     "height": height, "tabOrder": z},
+        "parentGroupName": group_id,
+        "annotations": [{"name": "studiobi:componente", "value": "kit_v35"}],
+        "visual": {
+            "visualType": visual_type,
+            "objects": objects or {},
+            "visualContainerObjects": container,
+        },
+    }
+    _write_json(_visual_path(report_dir, page_id, object_id), document)
+    return object_id
+
+
+def _kit_text(report_dir, page_id, group_id, z, x, y, width, height,
+              runs, *, align="left"):
+    """runs: [(texto, fonte, tamanho_pt, cor, itálico, negrito)]"""
+    objects: dict[str, Any] = {}
+    _set_props(objects, "general", {"paragraphs": [{
+        "textRuns": [{
+            "value": value,
+            "textStyle": {
+                "fontFamily": font, "fontSize": f"{size}pt",
+                "color": color, "italic": italic, "bold": bold,
+            },
+        } for value, font, size, color, italic, bold in runs],
+        "horizontalTextAlignment": align,
+    }]})
+    return _kit_doc(report_dir, page_id, group_id, z, "textbox",
+                    x, y, width, height, objects=objects)
+
+
+def _kit_shape(report_dir, page_id, group_id, z, x, y, width, height,
+               fill, *, shape="rectangle", transparency=0, line=None):
+    objects: dict[str, Any] = {}
+    _set_props(objects, "general", {"shapeType": _literal(f"'{shape}'")})
+    _set_props(objects, "fill", {
+        "show": _literal("true"), "fillColor": _literal_color(fill),
+        "transparency": _literal(f"{transparency}D"),
+    })
+    _set_props(objects, "line", {
+        "show": _literal("true" if line else "false"),
+        **({"lineColor": _literal_color(line)} if line else {}),
+    })
+    return _kit_doc(report_dir, page_id, group_id, z, "basicShape",
+                    x, y, width, height, objects=objects)
+
+
+def _create_kit(report_dir, page_id, kind, *, text, resource_name,
+                data, page, max_z):
+    """Nasce o kit inteiro agrupado; ele arrasta/junta como um só."""
+    label = text or CREATABLE[kind]
+    page_w = int(page.get("width") or 1920)
+    page_h = int(page.get("height") or 1080)
+    group_id = _new_id(report_dir, "studiobi")
+    _write_json(_visual_path(report_dir, page_id, group_id), {
+        "$schema": _schema_of(report_dir),
+        "name": group_id,
+        "position": {"x": 24, "y": 24, "z": int(max_z) + 1000,
+                     "width": 320, "height": 200,
+                     "tabOrder": int(max_z) + 1000},
+        "annotations": [{"name": "studiobi:componente", "value": kind}],
+        "visualGroup": {"displayName": label, "groupMode": "ScaleMode",
+                        "objects": {}},
+    })
+    z = int(max_z) + 1001
+
+    def nxt():
+        nonlocal z
+        z += 1
+        return z
+
+    sans, serif = "Segoe UI", "Georgia"
+    if kind == "kit_menu_lateral":
+        height = max(page_h - 48, 320)
+        _kit_shape(report_dir, page_id, group_id, nxt(), 24, 24, 96,
+                   height, _V35["navy"])
+        _kit_shape(report_dir, page_id, group_id, nxt(), 48, 48, 48, 48,
+                   _V35["blue"], shape="oval")
+        _kit_text(report_dir, page_id, group_id, nxt(), 48, 58, 48, 30,
+                  [("✦", sans, 16, _V35["white"], False, True)],
+                  align="center")
+        icons = ["⌂", "▦", "◔", "👥", "⚙"]
+        for index, target in enumerate(data["pages"][:5]):
+            top = 140 + index * 84
+            if top + 64 > height:
+                break
+            active = target["id"] == page_id
+            if active:
+                _kit_shape(report_dir, page_id, group_id, nxt(), 40, top,
+                           64, 64, _V35["blue"], shape="oval")
+            objects: dict[str, Any] = {}
+            _set_props(objects, "shape",
+                       {"tileShape": _literal("'rectangle'")})
+            _set_props(objects, "fill", {
+                "show": _literal("false"),
+                "fillColor": _literal_color(_V35["navy"]),
+            })
+            _set_props(objects, "text", {
+                "show": _literal("true"),
+                "text": _literal(f"'{icons[index]}'"),
+                "fontColor": _literal_color(_V35["white"]),
+                "fontSize": _literal("16D"),
+            })
+            _set_props(objects, "outline", {"show": _literal("false")})
+            _kit_doc(report_dir, page_id, group_id, nxt(), "actionButton",
+                     40, top, 64, 64, objects=objects,
+                     action=target["id"])
+        _kit_shape(report_dir, page_id, group_id, nxt(), 48,
+                   24 + height - 84, 48, 48, _V35["mint"], shape="oval")
+    elif kind == "kit_boas_vindas":
+        name = text or "você"
+        _kit_text(report_dir, page_id, group_id, nxt(), 160, 36, 900, 84,
+                  [("Welcome Back, ", sans, 40, _V35["ink"], False, True),
+                   (name, serif, 42, _V35["blue"], True, False)])
+        _kit_text(report_dir, page_id, group_id, nxt(), 162, 122, 700, 34,
+                  [("Aqui está o resumo de hoje · valores do seu modelo",
+                    sans, 13, _V35["muted"], False, False)])
+        # Busca e avatar do topo, como no vídeo (forma + texto).
+        _kit_shape(report_dir, page_id, group_id, nxt(),
+                   page_w - 560, 44, 380, 56, _V35["white"],
+                   transparency=20, line=_V35["line"])
+        _kit_text(report_dir, page_id, group_id, nxt(),
+                   page_w - 532, 60, 320, 30,
+                  [("⌕  Buscar…", sans, 13, _V35["muted"], False, False)])
+        _kit_shape(report_dir, page_id, group_id, nxt(),
+                   page_w - 140, 40, 64, 64, _V35["lilac"], shape="oval")
+        _kit_text(report_dir, page_id, group_id, nxt(),
+                   page_w - 140, 58, 64, 30,
+                  [("●", sans, 14, _V35["white"], False, True)],
+                  align="center")
+    elif kind == "kit_kpi_vidro":
+        _kit_shape(report_dir, page_id, group_id, nxt(), 160, 190, 380,
+                   190, _V35["white"], transparency=28, line=_V35["line"])
+        _kit_shape(report_dir, page_id, group_id, nxt(), 188, 216, 52, 52,
+                   _V35["blue"], shape="oval")
+        _kit_text(report_dir, page_id, group_id, nxt(), 188, 228, 52, 30,
+                  [("◔", sans, 15, _V35["white"], False, True)],
+                  align="center")
+        _kit_text(report_dir, page_id, group_id, nxt(), 256, 222, 260, 30,
+                  [(label.upper(), sans, 11, _V35["muted"], False, True)])
+        _kit_text(report_dir, page_id, group_id, nxt(), 188, 282, 260, 56,
+                  [("1.284", sans, 34, _V35["ink"], False, True)])
+        _kit_text(report_dir, page_id, group_id, nxt(), 188, 340, 260, 28,
+                  [("▲ 12% no período · exemplo", sans, 11,
+                    _V35["mint"], False, True)])
+        # Mini gráfico de barras dentro do cartão.
+        for index, bar_h in enumerate((18, 30, 24, 42, 36)):
+            _kit_shape(report_dir, page_id, group_id, nxt(),
+                       420 + index * 20, 356 - bar_h, 13, bar_h,
+                       _V35["blue"])
+    elif kind == "kit_painel_escuro":
+        x = max(page_w - 520, 640)
+        _kit_shape(report_dir, page_id, group_id, nxt(), x, 190, 460, 420,
+                   _V35["navy"])
+        _kit_text(report_dir, page_id, group_id, nxt(), x + 32, 218, 396,
+                  32, [("MONITOR · DESTAQUE", sans, 11, "#8FA3E8",
+                        False, True)])
+        _kit_text(report_dir, page_id, group_id, nxt(), x + 32, 254, 396,
+                  60, [("98,6%", sans, 36, _V35["white"], False, True)])
+        # Linha de pulso: segmentos finos em verde-menta.
+        points = [(0, 70), (52, 70), (76, 26), (104, 104), (128, 70),
+                  (196, 70), (220, 20), (248, 110), (272, 70), (396, 70)]
+        for (x1, y1), (x2, y2) in zip(points, points[1:]):
+            _kit_shape(report_dir, page_id, group_id, nxt(),
+                       x + 32 + x1, 350 + min(y1, y2),
+                       max(x2 - x1, 4), max(abs(y2 - y1), 4),
+                       _V35["mint"])
+        for index, (name, value) in enumerate(
+                (("Hoje", "1.284"), ("Semana", "8.412"), ("Meta", "92%"))):
+            top = 500 + index * 0
+            _kit_text(report_dir, page_id, group_id, nxt(),
+                      x + 32 + index * 140, top, 130, 28,
+                      [(name.upper(), sans, 10, "#8FA3E8", False, True)])
+            _kit_text(report_dir, page_id, group_id, nxt(),
+                      x + 32 + index * 140, top + 26, 130, 36,
+                      [(value, sans, 20, _V35["white"], False, True)])
+    elif kind == "kit_anel_percentual":
+        _kit_shape(report_dir, page_id, group_id, nxt(), 160, 420, 340,
+                   300, _V35["white"], transparency=28, line=_V35["line"])
+        _kit_text(report_dir, page_id, group_id, nxt(), 188, 446, 284, 32,
+                  [(label, sans, 15, _V35["ink"], False, True)])
+        # Anel: círculo cheio + miolo branco + % no centro. O arco
+        # exato quem faz é rosca/medidor ligado ao dado; aqui nasce
+        # o desenho pronto para trocar pelo visual do modelo.
+        _kit_shape(report_dir, page_id, group_id, nxt(), 240, 500, 180,
+                   180, _V35["mint"], shape="oval")
+        _kit_shape(report_dir, page_id, group_id, nxt(), 266, 526, 128,
+                   128, _V35["white"], shape="oval")
+        _kit_text(report_dir, page_id, group_id, nxt(), 266, 566, 128, 48,
+                  [("85%", sans, 26, _V35["ink"], False, True)],
+                  align="center")
+    elif kind == "kit_cartao_pessoa":
+        _kit_shape(report_dir, page_id, group_id, nxt(), 560, 420, 340,
+                   300, _V35["white"], transparency=28, line=_V35["line"])
+        if resource_name:
+            objects = {}
+            _set_props(objects, "general", {"imageUrl": {"expr": {
+                "ResourcePackageItem": {
+                    "PackageName": "RegisteredResources",
+                    "PackageType": 1, "ItemName": resource_name,
+                }}}})
+            _kit_doc(report_dir, page_id, group_id, nxt(), "image",
+                     676, 448, 108, 108, objects=objects)
+        else:
+            _kit_shape(report_dir, page_id, group_id, nxt(), 676, 448, 108,
+                       108, _V35["lilac"], shape="oval")
+            _kit_text(report_dir, page_id, group_id, nxt(), 676, 486, 108,
+                      40, [("👤", sans, 24, _V35["white"], False, True)],
+                      align="center")
+        _kit_text(report_dir, page_id, group_id, nxt(), 588, 572, 284, 36,
+                  [(label, sans, 17, _V35["ink"], False, True)],
+                  align="center")
+        _kit_text(report_dir, page_id, group_id, nxt(), 588, 610, 284, 30,
+                  [("Equipe · ★★★★★ 4,9", sans, 12, _V35["muted"],
+                    False, False)], align="center")
+        _kit_shape(report_dir, page_id, group_id, nxt(), 660, 652, 140, 44,
+                   _V35["blue"])
+        _kit_text(report_dir, page_id, group_id, nxt(), 660, 662, 140, 28,
+                  [("Ver perfil", sans, 12, _V35["white"], False, True)],
+                  align="center")
+    return group_id
+
+
 def create_object(
     report_dir: Path,
     page_id: str,
@@ -1191,6 +1466,12 @@ def create_object(
         [(obj.get("position") or {}).get("z") or 0 for obj in page["objects"]],
         default=0,
     )
+    if kind.startswith("kit_"):
+        return _create_kit(
+            report_dir, page_id, kind, text=text,
+            resource_name=resource_name, data=data, page=page,
+            max_z=max_z,
+        )
     object_id = _new_id(report_dir, "studiobi")
     document: dict[str, Any] = {
         "$schema": _schema_of(report_dir),

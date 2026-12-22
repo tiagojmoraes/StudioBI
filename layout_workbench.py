@@ -104,6 +104,9 @@ def _concept(
     number_font: str = "Segoe UI Bold",
     radius: int = 14,
     apoio: tuple[str, str] | None = None,
+    glass: bool = False,
+    surface_transparency: int = 0,
+    border_width: int = 2,
 ) -> dict[str, Any]:
     """Conceito pronto na regra 60/30/10.
 
@@ -137,10 +140,42 @@ def _concept(
         "title_font": title_font,
         "number_font": number_font,
         "radius": radius,
+        # Vidro no Power BI é aproximação honesta: fundo branco
+        # semitransparente + borda clara fina + canto bem redondo.
+        # Desfoque de verdade (backdrop blur) o BI não faz.
+        "glass": glass,
+        "surface_transparency": surface_transparency,
+        "border_width": border_width,
     }
 
 
 CONCEPTS: dict[str, dict[str, Any]] = {
+    # Inspirado no dashboard do vídeo (V35): lavanda claríssima,
+    # cartões de vidro, menu/painel azul-marinho, anéis coloridos.
+    "v35_vidro": _concept(
+        "V35 Vidro",
+        "Lavanda claríssima, cartão de vidro e marinho com azul vivo. "
+        "Kit de componentes na aba Objetos.",
+        ("Lavanda Claríssima", "#EEF0FA"),
+        ("Branco Vidro", "#FFFFFF"),
+        ("Azul Vivo", "#2F6BFF"),
+        apoio=("Verde-Menta", "#19C39C"),
+        surface="#FFFFFF",
+        foreground="#14245A",
+        card_foreground="#14245A",
+        muted="#7C86AD",
+        card_muted="#7C86AD",
+        header="#101E4A",
+        secondary="#16265C",
+        colors=["#2F6BFF", "#19C39C", "#FFB13B", "#7C6CF0",
+                "#38BDF8", "#16265C", "#F472B6", "#94A3C8"],
+        title_color="#14245A",
+        border_color="#D9DFF5",
+        radius=24,
+        glass=True,
+        surface_transparency=28,
+        border_width=1,
+    ),
     "cyberpunk_neon": _concept(
         "Cyberpunk",
         "Neon no escuro, impacto ciano e rosa de apoio.",
@@ -599,6 +634,45 @@ def _visual_format(document: dict[str, Any]) -> dict[str, Any]:
         take("filter_box_background", box, "backgroundColor")
         take("filter_box_border", box, "borderColor")
         take("filter_box_radius", box, "cornerRadius")
+    # Forma/texto/botão (kit de componentes): a prévia desenha o
+    # objeto como ele é, não como bloco genérico da paleta.
+    general = first(objects, "general")
+    take("shape_type", general, "shapeType")
+    paragraphs = general.get("paragraphs")
+    if isinstance(paragraphs, list) and paragraphs:
+        runs = []
+        for paragraph in paragraphs:
+            if not isinstance(paragraph, dict):
+                continue
+            fmt["text_align"] = paragraph.get("horizontalTextAlignment")
+            for run in paragraph.get("textRuns", []):
+                if not isinstance(run, dict):
+                    continue
+                style = run.get("textStyle") or {}
+                size = style.get("fontSize")
+                runs.append({
+                    "value": run.get("value", ""),
+                    "font": style.get("fontFamily"),
+                    "size": float(str(size).removesuffix("pt"))
+                    if isinstance(size, str) and size.endswith("pt") else None,
+                    "color": style.get("color"),
+                    "italic": bool(style.get("italic")),
+                    "bold": bool(style.get("bold")),
+                })
+        if runs:
+            fmt["text_runs"] = runs
+    fill = first(objects, "fill")
+    take("fill_show", fill, "show")
+    take("shape_fill", fill, "fillColor")
+    take("shape_transparency", fill, "transparency")
+    line = first(objects, "line")
+    take("line_show", line, "show")
+    take("line_color", line, "lineColor")
+    text_card = first(objects, "text")
+    take("obj_text", text_card, "text")
+    take("obj_text_color", text_card, "fontColor")
+    take("obj_text_size", text_card, "fontSize")
+    take("obj_text_font", text_card, "fontFamily")
     return fmt
 
 
@@ -1185,6 +1259,24 @@ def _make_svg(
             'font-family="Segoe UI Semibold,Arial,sans-serif" font-size="18" '
             f'font-weight="700">{html.escape(title)}</text>'
         )
+    elif palette.get("glass"):
+        background_parts = (
+            '<defs><linearGradient id="vidro" x1="0" y1="0" x2="1" y2="1">'
+            f'<stop offset="0" stop-color="{palette["background"]}"/>'
+            '<stop offset="0.55" stop-color="#F7F8FE"/>'
+            f'<stop offset="1" stop-color="{palette["background"]}"/>'
+            '</linearGradient></defs>'
+            f'<rect width="{width}" height="{height}" fill="url(#vidro)"/>'
+            f'<circle cx="{width * 0.82:.0f}" cy="{height * 0.08:.0f}" '
+            f'r="{height * 0.42:.0f}" fill="{palette["accent"]}" fill-opacity="0.10"/>'
+            f'<circle cx="{width * 0.08:.0f}" cy="{height * 0.92:.0f}" '
+            f'r="{height * 0.38:.0f}" fill="{palette["colors"][1]}" fill-opacity="0.10"/>'
+            f'<circle cx="{width * 0.45:.0f}" cy="{height * 0.55:.0f}" '
+            f'r="{height * 0.30:.0f}" fill="{palette["colors"][3]}" fill-opacity="0.07"/>'
+            f'<text id="report-title" x="24" y="36" fill="{palette["foreground"]}" '
+            'font-family="Segoe UI,Arial,sans-serif" font-size="18" '
+            f'font-weight="700">{{html.escape(title)}}</text>'
+        ).replace("{html.escape(title)}", html.escape(title))
     else:
         background_parts = (
             f'<rect width="{width}" height="{height}" fill="{palette["background"]}"/>'
@@ -1305,11 +1397,14 @@ def _element_styles(palette: dict[str, Any], accent_color: str) -> dict[str, Any
     title_font = palette.get("title_font", "Segoe UI Semibold")
     number_font = palette.get("number_font", "Segoe UI Bold")
     radius = int(palette.get("radius", 12))
+    transparency = int(palette.get("surface_transparency", 0))
     on_accent = _on_color(accent_color)
     container = {
-        "background": [{"show": True, "color": _solid(surface), "transparency": 0}],
+        "background": [{"show": True, "color": _solid(surface),
+                        "transparency": transparency}],
         "border": [
-            {"show": True, "color": _solid(border_color), "width": 2, "radius": radius}
+            {"show": True, "color": _solid(border_color),
+             "width": int(palette.get("border_width", 2)), "radius": radius}
         ],
         "title": [
             {
@@ -1512,7 +1607,7 @@ def _element_styles(palette: dict[str, Any], accent_color: str) -> dict[str, Any
             {
                 "show": True,
                 "backgroundFillColor": _solid(surface),
-                "backgroundTransparency": 0,
+                "backgroundTransparency": transparency,
             }
         ],
         "outline": [
@@ -1820,6 +1915,14 @@ def _apply_visual_formatting(
             if visual.get("document") is None or visual.get("type") == "visualGroup":
                 continue
             data = _read_json(visual["path"])
+            # Componente de kit já nasce pintado (menu marinho, painel
+            # escuro): aplicar conceito não pode clarear ele.
+            if any(
+                str(item.get("value", "")).startswith("kit_")
+                for item in data.get("annotations", [])
+                if isinstance(item, dict)
+            ):
+                continue
             visual_obj = data.get("visual")
             if not isinstance(visual_obj, dict):
                 continue
@@ -1836,7 +1939,9 @@ def _apply_visual_formatting(
                     "properties": {
                         "show": _literal("true"),
                         "color": _literal_color(palette["surface"]),
-                        "transparency": _literal("0D"),
+                        "transparency": _literal(
+                            f"{int(palette.get('surface_transparency', 0))}D"
+                        ),
                     }
                 }
             ]
@@ -1845,7 +1950,9 @@ def _apply_visual_formatting(
                     "properties": {
                         "show": _literal("true"),
                         "color": _literal_color(neon),
-                        "width": _literal("2D"),
+                        "width": _literal(
+                            f"{int(palette.get('border_width', 2))}D"
+                        ),
                         "radius": _literal(f"{int(palette.get('radius', 12))}D"),
                     }
                 }

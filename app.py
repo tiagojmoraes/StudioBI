@@ -6,6 +6,13 @@ from typing import Any
 
 import streamlit as st
 
+from interactions_workbench import (
+    INTERACTION_KINDS,
+    create_interaction,
+    delete_interaction,
+    list_interactions,
+    update_interaction,
+)
 from layout_canvas import layout_canvas
 from objects_workbench import (
     CREATABLE,
@@ -546,6 +553,34 @@ def _concept_card_html(key: str, selected: bool) -> str:
         for part in (p, s, i)
     )
     outline = f'3px solid {i["color"]}' if selected else "1px solid rgba(128,128,128,.35)"
+    glass_extra = ""
+    if c.get("glass"):
+        glass_extra = f"""
+<div style="display:flex;gap:.6rem;margin-top:.6rem">
+<div style="flex:1.4;background:{c['header']};border-radius:16px;
+padding:.55rem .7rem;color:#fff">
+<div style="font-size:.55rem;letter-spacing:.18em;color:#8FA3E8;
+font-weight:800">MONITOR</div>
+<svg viewBox="0 0 120 34" style="width:100%;height:30px">
+<polyline points="0,20 26,20 36,6 48,30 58,20 84,20 94,4 106,32 120,20"
+fill="none" stroke="{c['colors'][1]}" stroke-width="2.5"/>
+</svg>
+<div style="font-size:.95rem;font-weight:800">98,6%</div>
+</div>
+<div style="flex:1;background:rgba(255,255,255,.75);
+border:1px solid {c['border_color']};border-radius:16px;
+display:flex;flex-direction:column;align-items:center;
+justify-content:center;padding:.45rem">
+<div style="width:52px;height:52px;border-radius:50%;
+background:conic-gradient({c['colors'][1]} 0 85%,{c['border_color']} 85% 100%);
+-webkit-mask:radial-gradient(circle,transparent 58%,#000 59%);
+mask:radial-gradient(circle,transparent 58%,#000 59%)"></div>
+<div style="font-weight:800;color:{c['card_foreground']};
+margin-top:-38px;font-size:.8rem">85%</div>
+<div style="font-size:.58rem;color:{c['card_muted']};
+margin-top:22px">DEPARTAMENTOS</div>
+</div>
+</div>"""
     return f"""
     <div style="background:{p['color']};border:{outline};border-radius:18px;
       padding:1.05rem 1.1rem 1rem;min-height:356px;box-sizing:border-box;
@@ -575,6 +610,7 @@ def _concept_card_html(key: str, selected: bool) -> str:
         <div style="width:64px;height:5px;border-radius:999px;background:{i['color']};
           margin-top:.45rem"></div>
       </div>
+      {glass_extra}
     </div>
     """
 
@@ -706,12 +742,415 @@ def _concept_preview_html(
       <div style="color:{c['impacto']['color']};font-size:.7rem;font-weight:800;
         letter-spacing:.24em">PRÉVIA · {_esc(c['label'].upper())} · 60 30 10</div>
       <div style="color:{c['foreground']};font-family:{title_font};
-        font-size:2.3rem;line-height:1.12;margin:.35rem 0 .2rem">{_esc(page['name'])}</div>
+        font-size:2.3rem;line-height:1.12;margin:.35rem 0 .2rem">{
+        'Welcome Back, <em style="font-family:Georgia,serif;color:'
+        + c['impacto']['color'] + '">você</em>'
+        if c.get("glass") else _esc(page['name'])}</div>
       <div style="color:{c['muted']};font-size:.92rem;margin-bottom:1rem">
         {_esc(c['tagline'])} Valores de exemplo, só para ver a cara.</div>
       <div style="position:relative;width:100%;
         aspect-ratio:{page_width} / {page_height}">{''.join(blocks)}</div>
     </div>
+    """
+
+
+def _interaction_preview_html(
+    page_inventory: dict[str, Any], spec: dict[str, Any]
+) -> str:
+    """Prévia clicável: clicar no botão mostra/esconde como no BI."""
+    page_w = float(page_inventory.get("width") or 1920)
+    page_h = float(page_inventory.get("height") or 1080)
+    trigger_ids = {t["id"] for t in spec.get("triggers") or []}
+    initial = (spec.get("states") or [{}])[0].get("visible") or {}
+    boxes = []
+    for obj in page_inventory["objects"]:
+        if not obj.get("document") or obj["id"] in trigger_ids:
+            continue
+        if any(
+            isinstance(item, dict)
+            and item.get("name") == "studiobi:interacao-botao"
+            for item in obj["document"].get("annotations") or []
+        ):
+            continue
+        if obj.get("parent_group"):
+            continue
+        pos = obj.get("position") or {}
+        left = float(pos.get("x") or 0) / page_w * 100
+        top = float(pos.get("y") or 0) / page_h * 100
+        width = max(float(pos.get("width") or 120) / page_w * 100, 4)
+        height = max(float(pos.get("height") or 60) / page_h * 100, 5)
+        hidden = initial.get(obj["id"]) is False or (
+            obj["id"] not in initial and obj.get("is_hidden")
+        )
+        boxes.append(
+            f'<div data-obj="{_esc(obj["id"])}" style="position:absolute;'
+            f'left:{left:.2f}%;top:{top:.2f}%;width:{width:.2f}%;'
+            f'height:{height:.2f}%;box-sizing:border-box;background:#FFFFFF;'
+            'border:1.5px solid #B9C6F2;border-radius:14px;padding:.55rem .7rem;'
+            f'overflow:hidden;{"display:none;" if hidden else ""}">'
+            f'<div style="color:#14245A;font-weight:700;font-size:.82rem">'
+            f'{_esc(obj["label"])}</div>'
+            f'<div style="color:#7C86AD;font-size:.72rem">'
+            f'{_esc(_visual_type_label(obj["type"]))}</div></div>'
+        )
+    buttons = []
+    for trigger in spec.get("triggers") or []:
+        left = float(trigger["x"]) / page_w * 100
+        top = float(trigger["y"]) / page_h * 100
+        width = max(float(trigger["width"]) / page_w * 100, 5)
+        height = max(float(trigger["height"]) / page_h * 100, 5)
+        hidden = initial.get(trigger["id"]) is False
+        buttons.append(
+            f'<button data-obj="{_esc(trigger["id"])}" '
+            f'data-target="{int(trigger["target"])}" '
+            'style="position:absolute;'
+            f'left:{left:.2f}%;top:{top:.2f}%;width:{width:.2f}%;'
+            f'height:{height:.2f}%;background:#101E4A;color:#FFFFFF;'
+            'border:1.5px solid #2F6BFF;border-radius:12px;'
+            'font-weight:700;cursor:pointer;font-size:.9rem;'
+            f'{"display:none;" if hidden else ""}">'
+            f'{_esc(trigger["label"])}</button>'
+        )
+    states_json = json.dumps(
+        [state.get("visible") or {} for state in spec.get("states") or []],
+        ensure_ascii=False,
+    )
+    return f"""
+    <div style="font-family:'Segoe UI',system-ui,sans-serif">
+      <div style="display:flex;justify-content:space-between;align-items:center;
+        margin-bottom:.5rem">
+        <strong style="color:#F4F7FF">Prévia · {_esc(spec["name"])}</strong>
+        <button id="interaction-reset" style="background:transparent;
+          color:#00F5FF;border:1px solid #00F5FF;border-radius:8px;
+          padding:.3rem .7rem;cursor:pointer">Voltar ao começo</button>
+      </div>
+      <div style="position:relative;width:100%;aspect-ratio:{page_w} / {page_h};
+        background:#EEF0FA;border-radius:16px;overflow:hidden">
+        {''.join(boxes)}{''.join(buttons)}
+      </div>
+      <p style="color:#9AA6CF;font-size:.85rem">Clique nos botões azuis:
+      aparece/desaparece na hora, sem deslizar. É assim que o Power BI faz.</p>
+    </div>
+    <script>
+      const states = {states_json};
+      function applyState(index) {{
+        const visible = states[index] || {{}};
+        document.querySelectorAll('[data-obj]').forEach((el) => {{
+          const id = el.getAttribute('data-obj');
+          if (id in visible) el.style.display = visible[id] ? '' : 'none';
+        }});
+      }}
+      document.querySelectorAll('button[data-target]').forEach((btn) => {{
+        btn.addEventListener('click', () =>
+          applyState(Number(btn.getAttribute('data-target'))));
+      }});
+      document.getElementById('interaction-reset')
+        .addEventListener('click', () => applyState(0));
+    </script>
+    """
+
+
+def _interaction_demo_html(kind: str) -> str:
+    """Vídeo ilustrativo da interação: animação curta em loop.
+
+    Mostra o que vai acontecer no BI ao escolher o tipo: o cursor
+    clica no botão e o objeto aparece/desaparece NA HORA, sem
+    deslizar — é assim que o Power BI faz. HTML/CSS/JS embutido,
+    sem arquivo de vídeo e sem biblioteca nova.
+    """
+    card = (
+        "background:#FFFFFF;border:1.5px solid #D9DEF5;border-radius:14px;"
+        "box-shadow:0 6px 18px rgba(16,30,74,.08)"
+    )
+    navy_btn = (
+        "background:#101E4A;color:#FFFFFF;border:1.5px solid #2F6BFF;"
+        "border-radius:12px;font-weight:700"
+    )
+    bars = "".join(
+        f'<div style="flex:1;height:{h}%;background:{color};'
+        f'border-radius:5px 5px 0 0"></div>'
+        for h, color in [
+            (45, "#2F6BFF"), (70, "#2F6BFF"), (55, "#8B7CFF"),
+            (90, "#2F6BFF"), (65, "#2FD6A3"),
+        ]
+    )
+    chart = (
+        '<div style="display:flex;align-items:flex-end;gap:7%;height:58%;'
+        f'margin-top:6%">{bars}</div>'
+    )
+    scenes: dict[str, tuple[str, list[dict[str, Any]]]] = {
+        "menu": (
+            f"""
+            <div id="btn-open" style="position:absolute;left:4%;top:6%;
+              width:11%;height:13%;{navy_btn};display:flex;align-items:center;
+              justify-content:center;font-size:1.15rem">☰</div>
+            <div style="position:absolute;left:19%;top:7%;color:#14245A;
+              font-weight:800;font-size:1.05rem">Página do relatório</div>
+            <div style="position:absolute;left:19%;top:24%;width:36%;
+              height:62%;{card};padding:3% 4%;box-sizing:border-box">
+              <div style="color:#14245A;font-weight:700">Vendas</div>{chart}</div>
+            <div style="position:absolute;left:60%;top:24%;width:36%;
+              height:62%;{card};padding:3% 4%;box-sizing:border-box">
+              <div style="color:#14245A;font-weight:700">Meta</div>{chart}</div>
+            <div id="panel" style="position:absolute;left:0;top:0;width:30%;
+              height:100%;background:#101E4A;display:none;padding:5% 4%;
+              box-sizing:border-box">
+              <div id="btn-close" style="position:absolute;right:8%;top:5%;
+                color:#FFFFFF;font-weight:800;font-size:1.05rem">✕</div>
+              <div style="color:#FFFFFF;font-weight:800;margin-bottom:14%">
+                Menu</div>
+              <div style="color:#C9D4FF;line-height:2.1;font-size:.92rem">
+                ● Resumo<br>● Detalhe<br>● Meta<br>● Equipe</div>
+            </div>
+            """,
+            [
+                {"caption": "A página começa com o menu escondido.",
+                 "wait": 900},
+                {"move": [9, 12], "caption": "Você clica no ☰…"},
+                {"click": True, "show": ["panel"], "hide": ["btn-open"],
+                 "caption": "…e o menu aparece na hora. Sem deslizar.",
+                 "wait": 1700},
+                {"move": [26, 10], "caption": "Clica no ✕…"},
+                {"click": True, "hide": ["panel"], "show": ["btn-open"],
+                 "caption": "…e o menu some. É o bookmark trabalhando.",
+                 "wait": 1700},
+            ],
+        ),
+        "abas": (
+            f"""
+            <div style="position:absolute;left:4%;top:6%;display:flex;gap:3%;
+              width:92%">
+              <div id="tab-1" style="flex:1;text-align:center;padding:2.2% 0;
+                {navy_btn}">Resumo</div>
+              <div id="tab-2" style="flex:1;text-align:center;padding:2.2% 0;
+                background:#FFFFFF;color:#14245A;border:1.5px solid #D9DEF5;
+                border-radius:12px;font-weight:700">Detalhe</div>
+              <div id="tab-3" style="flex:1;text-align:center;padding:2.2% 0;
+                background:#FFFFFF;color:#14245A;border:1.5px solid #D9DEF5;
+                border-radius:12px;font-weight:700">Meta</div>
+            </div>
+            <div id="panel-1" style="position:absolute;left:4%;top:26%;
+              width:92%;height:64%;{card};padding:3% 4%;box-sizing:border-box">
+              <div style="color:#14245A;font-weight:800">Painel do resumo</div>
+              {chart}</div>
+            <div id="panel-2" style="position:absolute;left:4%;top:26%;
+              width:92%;height:64%;{card};padding:3% 4%;box-sizing:border-box;
+              display:none">
+              <div style="color:#14245A;font-weight:800">Painel do detalhe</div>
+              {chart}</div>
+            <div id="panel-3" style="position:absolute;left:4%;top:26%;
+              width:92%;height:64%;{card};padding:3% 4%;box-sizing:border-box;
+              display:none">
+              <div style="color:#14245A;font-weight:800">Painel da meta</div>
+              {chart}</div>
+            """,
+            [
+                {"caption": "Uma aba aberta, os outros painéis escondidos.",
+                 "wait": 900},
+                {"move": [50, 12], "caption": "Você clica na aba Detalhe…"},
+                {"click": True, "show": ["panel-2"], "hide": ["panel-1"],
+                 "activate": "tab-2", "deactivate": ["tab-1", "tab-3"],
+                 "caption": "…o painel troca na hora.", "wait": 1600},
+                {"move": [82, 12], "caption": "Clica na aba Meta…"},
+                {"click": True, "show": ["panel-3"], "hide": ["panel-2"],
+                 "activate": "tab-3", "deactivate": ["tab-1", "tab-2"],
+                 "caption": "…e troca de novo. Cada aba é um bookmark.",
+                 "wait": 1600},
+                {"move": [18, 12], "caption": "Volta para o Resumo."},
+                {"click": True, "show": ["panel-1"], "hide": ["panel-3"],
+                 "activate": "tab-1", "deactivate": ["tab-2", "tab-3"],
+                 "wait": 1300},
+            ],
+        ),
+        "acordeao": (
+            f"""
+            <div style="position:absolute;left:4%;top:8%;width:92%;{card};
+              padding:3.5% 4%;box-sizing:border-box;color:#14245A;
+              font-weight:800">Vendas do mês</div>
+            <div id="acc-title" style="position:absolute;left:4%;top:30%;
+              width:92%;{navy_btn};padding:3.5% 4%;box-sizing:border-box">
+              <span id="acc-arrow">▸</span> Detalhes</div>
+            <div id="acc-body" style="position:absolute;left:4%;top:47%;
+              width:92%;height:42%;{card};padding:3% 4%;box-sizing:border-box;
+              display:none">
+              <div style="color:#14245A;font-weight:700">
+                Conteúdo escondido</div>{chart}</div>
+            <div style="position:absolute;left:4%;top:88%;width:92%;
+              color:#7C86AD;font-size:.85rem">
+              O resto da página continua aqui embaixo.</div>
+            """,
+            [
+                {"caption": "O conteúdo começa escondido atrás do título.",
+                 "wait": 900},
+                {"move": [20, 37], "caption": "Você clica no título…"},
+                {"click": True, "show": ["acc-body"],
+                 "text": {"acc-arrow": "▾"},
+                 "caption": "…e o conteúdo abre na hora.", "wait": 1700},
+                {"move": [20, 37], "caption": "Clica de novo…"},
+                {"click": True, "hide": ["acc-body"],
+                 "text": {"acc-arrow": "▸"},
+                 "caption": "…e fecha. Abrir e fechar, sem deslizar.",
+                 "wait": 1600},
+            ],
+        ),
+        "janela": (
+            f"""
+            <div style="position:absolute;left:4%;top:8%;width:44%;height:52%;
+              {card};padding:3% 4%;box-sizing:border-box">
+              <div style="color:#14245A;font-weight:700">Vendas</div>{chart}</div>
+            <div style="position:absolute;left:52%;top:8%;width:44%;height:52%;
+              {card};padding:3% 4%;box-sizing:border-box">
+              <div style="color:#14245A;font-weight:700">Meta</div>{chart}</div>
+            <div id="btn-open" style="position:absolute;left:32%;top:72%;
+              width:36%;height:15%;{navy_btn};display:flex;align-items:center;
+              justify-content:center">Abrir detalhes</div>
+            <div id="shade" style="position:absolute;inset:0;
+              background:rgba(16,30,74,.35);display:none"></div>
+            <div id="panel" style="position:absolute;left:22%;top:16%;
+              width:56%;height:68%;{card};padding:4% 5%;box-sizing:border-box;
+              display:none;border:2px solid #2F6BFF">
+              <div id="btn-close" style="position:absolute;right:5%;top:5%;
+                color:#14245A;font-weight:800;font-size:1.05rem">✕</div>
+              <div style="color:#14245A;font-weight:800;font-size:1.05rem">
+                Detalhes</div>
+              <div style="color:#7C86AD;font-size:.9rem;margin-top:3%">
+                Janela por cima da página, sem trocar de página.</div>
+              {chart}</div>
+            """,
+            [
+                {"caption": "A página normal, com um botão de detalhes.",
+                 "wait": 900},
+                {"move": [50, 79], "caption": "Você clica no botão…"},
+                {"click": True, "show": ["shade", "panel"],
+                 "caption": "…e a janela abre por cima, na hora.",
+                 "wait": 1800},
+                {"move": [73, 22], "caption": "Clica no ✕…"},
+                {"click": True, "hide": ["shade", "panel"],
+                 "caption": "…e volta para a página. Simples assim.",
+                 "wait": 1600},
+            ],
+        ),
+        "passos": (
+            f"""
+            <div id="panel-1" style="position:absolute;left:4%;top:8%;
+              width:92%;height:58%;{card};padding:3% 4%;box-sizing:border-box">
+              <div style="color:#14245A;font-weight:800">Passo 1 · O problema</div>
+              {chart}</div>
+            <div id="panel-2" style="position:absolute;left:4%;top:8%;
+              width:92%;height:58%;{card};padding:3% 4%;box-sizing:border-box;
+              display:none">
+              <div style="color:#14245A;font-weight:800">Passo 2 · A causa</div>
+              {chart}</div>
+            <div id="panel-3" style="position:absolute;left:4%;top:8%;
+              width:92%;height:58%;{card};padding:3% 4%;box-sizing:border-box;
+              display:none">
+              <div style="color:#14245A;font-weight:800">Passo 3 · A solução</div>
+              {chart}</div>
+            <div id="btn-prev" style="position:absolute;left:4%;top:76%;
+              width:26%;height:15%;background:#FFFFFF;color:#14245A;
+              border:1.5px solid #D9DEF5;border-radius:12px;font-weight:700;
+              display:flex;align-items:center;justify-content:center">
+              ← Anterior</div>
+            <div style="position:absolute;left:42%;top:80%;color:#7C86AD;
+              font-weight:700"><span id="step-now">1</span> de 3</div>
+            <div id="btn-next" style="position:absolute;right:4%;top:76%;
+              width:26%;height:15%;{navy_btn};display:flex;align-items:center;
+              justify-content:center">Próximo →</div>
+            """,
+            [
+                {"caption": "Começa no passo 1, os outros escondidos.",
+                 "wait": 900},
+                {"move": [83, 83], "caption": "Você clica em Próximo…"},
+                {"click": True, "show": ["panel-2"], "hide": ["panel-1"],
+                 "text": {"step-now": "2"},
+                 "caption": "…o passo 2 aparece. Parece animação.",
+                 "wait": 1600},
+                {"move": [83, 83], "caption": "Próximo de novo…"},
+                {"click": True, "show": ["panel-3"], "hide": ["panel-2"],
+                 "text": {"step-now": "3"},
+                 "caption": "…passo 3. Um bookmark por etapa.",
+                 "wait": 1600},
+                {"move": [17, 83], "caption": "E Anterior volta."},
+                {"click": True, "show": ["panel-2"], "hide": ["panel-3"],
+                 "text": {"step-now": "2"}, "wait": 900},
+                {"move": [17, 83]},
+                {"click": True, "show": ["panel-1"], "hide": ["panel-2"],
+                 "text": {"step-now": "1"}, "wait": 1300},
+            ],
+        ),
+    }
+    scene, steps = scenes.get(kind, scenes["menu"])
+    return f"""
+    <div style="font-family:'Segoe UI',system-ui,sans-serif;max-width:600px;
+      margin:0 auto">
+      <div id="demo-stage" style="position:relative;width:100%;
+        aspect-ratio:16 / 9;background:#EEF0FA;border-radius:16px;
+        overflow:hidden;border:1px solid #D9DEF5">
+        {scene}
+        <div id="demo-ring" style="position:absolute;width:34px;height:34px;
+          border:3px solid #2F6BFF;border-radius:50%;opacity:0;
+          transform:translate(-50%,-50%) scale(.4);pointer-events:none;
+          z-index:9"></div>
+        <svg id="demo-cursor" width="26" height="26" viewBox="0 0 24 24"
+          style="position:absolute;left:70%;top:70%;z-index:10;
+          transition:left .75s ease,top .75s ease;
+          filter:drop-shadow(0 2px 3px rgba(16,30,74,.45))">
+          <path d="M4 2 L20 12 L12.5 13.5 L16 21 L13 22.5 L9.5 15 L4 19 Z"
+            fill="#101E4A" stroke="#FFFFFF" stroke-width="1.6"/>
+        </svg>
+      </div>
+      <p id="demo-caption" style="color:#C9D4FF;font-size:.95rem;
+        text-align:center;margin:.55rem 0 0;min-height:1.4em"></p>
+    </div>
+    <script>
+      const steps = {json.dumps(steps, ensure_ascii=False)};
+      const stage = document.getElementById('demo-stage');
+      const cursor = document.getElementById('demo-cursor');
+      const ring = document.getElementById('demo-ring');
+      const caption = document.getElementById('demo-caption');
+      const byId = (id) => document.getElementById(id);
+      function setTab(id, active) {{
+        const el = byId(id); if (!el) return;
+        el.style.background = active ? '#101E4A' : '#FFFFFF';
+        el.style.color = active ? '#FFFFFF' : '#14245A';
+        el.style.borderColor = active ? '#2F6BFF' : '#D9DEF5';
+      }}
+      function runStep(index) {{
+        const step = steps[index % steps.length];
+        if (step.caption) caption.textContent = step.caption;
+        let delay = step.wait || 850;
+        if (step.move) {{
+          cursor.style.left = step.move[0] + '%';
+          cursor.style.top = step.move[1] + '%';
+          delay = step.wait || 900;
+        }}
+        if (step.click) {{
+          ring.style.left = cursor.style.left;
+          ring.style.top = cursor.style.top;
+          ring.style.transition = 'none';
+          ring.style.opacity = '1';
+          ring.style.transform = 'translate(-50%,-50%) scale(.4)';
+          requestAnimationFrame(() => {{
+            ring.style.transition = 'all .45s ease';
+            ring.style.opacity = '0';
+            ring.style.transform = 'translate(-50%,-50%) scale(1.5)';
+          }});
+          (step.show || []).forEach((id) => {{
+            const el = byId(id); if (el) el.style.display = '';
+          }});
+          (step.hide || []).forEach((id) => {{
+            const el = byId(id); if (el) el.style.display = 'none';
+          }});
+          Object.entries(step.text || {{}}).forEach(([id, txt]) => {{
+            const el = byId(id); if (el) el.textContent = txt;
+          }});
+          if (step.activate) setTab(step.activate, true);
+          (step.deactivate || []).forEach((id) => setTab(id, false));
+        }}
+        setTimeout(() => runStep(index + 1), delay);
+      }}
+      runStep(0);
+    </script>
     """
 
 
@@ -924,8 +1363,9 @@ if changed_pages:
     )
 
 
-tab_layout, tab_conceitos, tab_objetos, tab_json = st.tabs(
-    ["1 · Layout", "2 · Conceitos", "3 · Objetos", "4 · Levar e trazer"]
+tab_layout, tab_conceitos, tab_objetos, tab_interacoes, tab_json = st.tabs(
+    ["1 · Layout", "2 · Conceitos", "3 · Objetos", "4 · Interações",
+     "5 · Levar e trazer"]
 )
 
 with tab_layout:
@@ -940,7 +1380,7 @@ with tab_layout:
     _gap_cap = max(min(page_width, page_height) // 2, 0)
     st.session_state.setdefault("layout_choice", _LAYOUT_OPTIONS[0])
     st.session_state.setdefault("pattern_choice", "limpo")
-    st.session_state.setdefault("palette_choice", _PALETTE_OPTIONS[0])
+    st.session_state.setdefault("palette_choice", "cyberpunk_neon")
     st.session_state.setdefault(
         "accent_choice", PALETTES[st.session_state["palette_choice"]]["accent"]
     )
@@ -1082,6 +1522,7 @@ with tab_layout:
             "format": visual.get("format") or {},
         }
         for visual in visuals
+        if visual["type"] != "visualGroup"
     ]
     layout_canvas(
         page_title=report_title.strip() or page["name"],
@@ -1626,6 +2067,13 @@ with tab_objetos:
                     st.error(f"Não foi possível excluir: {error}")
 
         st.markdown("**Criar componente** — clique na lista, ele nasce pronto e você junta")
+        st.caption(
+            "Kit V35 Vidro: menu lateral azul-marinho com navegação, título de "
+            "boas-vindas, KPI de vidro, painel escuro, anel de percentual e "
+            "cartão de pessoa — nascem agrupados, arraste como um só. O Power BI "
+            "não faz vidro desfocado, animação circular nem hover que levanta: "
+            "aqui é fundo semitransparente, borda clara e canto redondo."
+        )
         _ccols = st.columns(3)
         _create_kind = _ccols[0].selectbox(
             "Componente", options=list(CREATABLE),
@@ -1758,6 +2206,195 @@ with tab_objetos:
                 "o arquivo dele fica no Desktop e está tudo certo. "
                 "Outro recurso registrado sem arquivo consta com aviso."
             )
+
+
+with tab_interacoes:
+    # ------------------------------------------------------------------
+    # Interações por bookmark: clica no botão, objeto aparece some.
+    # A pessoa escolhe o tipo e os objetos; grupos, bookmarks e
+    # ação dos botões nascem atrás, sem ela ver JSON.
+    # ------------------------------------------------------------------
+    st.subheader("Interações — clicar e aparecer/desaparecer")
+    st.caption(
+        "O Power BI não faz animação deslizando. O que ele faz é isto: "
+        "você clica num botão e o objeto aparece ou desaparece na hora. "
+        "Escolha o tipo, clique nos objetos envolvidos e a ferramenta "
+        "gera os botões e os bookmarks atrás. Bookmark sempre com os "
+        "dados desligados, para não resetar o filtro de quem lê."
+    )
+    try:
+        _ix_inventory = inventory(report_dir)
+        _interactions = [
+            item for item in list_interactions(report_dir)
+            if item.get("page_id") == page_id
+        ]
+    except (OSError, ValueError) as error:
+        st.error(f"Não foi possível ler as interações: {error}")
+        _ix_inventory = None
+        _interactions = []
+
+    if _ix_inventory is not None:
+        _ix_page = next(
+            (pg for pg in _ix_inventory["pages"] if pg["id"] == page_id), None
+        )
+        _ix_objects = []
+        for _obj in (_ix_page or {}).get("objects") or []:
+            if not _obj.get("document"):
+                continue
+            _annotations = {
+                item.get("name")
+                for item in (_obj["document"].get("annotations") or [])
+                if isinstance(item, dict)
+            }
+            if "studiobi:interacao-botao" in _annotations:
+                continue
+            _ix_objects.append(_obj)
+        _ix_by_id = {obj["id"]: obj for obj in _ix_objects}
+        _ix_ids = list(_ix_by_id)
+
+        def _ix_label(value: str) -> str:
+            obj = _ix_by_id[value]
+            return f"{obj['label']} · {_visual_type_label(obj['type'])}"
+
+        def _ix_backup() -> str:
+            return f" Backup: {create_backup(report_dir)}" if backup_enabled else ""
+
+        st.markdown("**1 · Escolha o tipo de interação**")
+        _ix_kind = st.selectbox(
+            "Tipo", options=list(INTERACTION_KINDS),
+            format_func=lambda value: INTERACTION_KINDS[value],
+            key="interaction_kind",
+        )
+        st.caption("Veja o que vai acontecer no BI com esta opção:")
+        st.components.v1.html(_interaction_demo_html(_ix_kind), height=410)
+        _ix_name = st.text_input(
+            "Nome da interação", value="", key="interaction_name",
+            placeholder="Ex.: Menu principal, Abas do resumo…",
+        )
+        st.markdown("**2 · Clique nos objetos envolvidos**")
+        if _ix_kind in ("abas", "passos"):
+            _ix_panels = st.multiselect(
+                "Painéis, na ordem (grupo esconde os filhos junto)",
+                options=_ix_ids, format_func=_ix_label,
+                key=f"interaction_panels_{_ix_kind}",
+                help="Escolha pelo menos 2. Um aparece, os outros somem.",
+            )
+            _ix_labels_text = st.text_input(
+                "Nome de cada aba/passo, separado por vírgula (opcional)",
+                value="", key=f"interaction_labels_{_ix_kind}",
+                placeholder="Ex.: Resumo, Detalhe, Meta",
+            )
+        else:
+            _ix_panel = st.selectbox(
+                "Objeto/grupo que aparece e desaparece",
+                options=_ix_ids, format_func=_ix_label,
+                key=f"interaction_panel_{_ix_kind}",
+            ) if _ix_ids else None
+            _ix_panels = [_ix_panel] if _ix_panel else []
+            _ix_labels_text = st.text_input(
+                "Texto do botão/título (opcional)",
+                value="", key=f"interaction_label_{_ix_kind}",
+                placeholder="Ex.: Abrir detalhes",
+            )
+        if st.button(
+            "Criar interação nesta página", type="primary",
+            key="create_interaction", disabled=not _ix_panels,
+        ):
+            try:
+                _backup_note = _ix_backup()
+                _created_ix = create_interaction(
+                    report_dir, page_id, _ix_kind, _ix_name, _ix_panels,
+                    [part.strip() for part in _ix_labels_text.split(",") if part.strip()],
+                )
+                st.success(
+                    f"Interação criada: {_created_ix['name']} · "
+                    f"{len(_created_ix['bookmarks'])} bookmarks e "
+                    f"{len(_created_ix['triggers'])} botão(ões) gerados."
+                    + _backup_note
+                )
+                st.rerun()
+            except (OSError, ValueError) as error:
+                st.error(f"Não foi possível criar a interação: {error}")
+
+        st.divider()
+        st.markdown("**Interações desta página**")
+        if not _interactions:
+            st.caption("Nenhuma interação ainda. Crie a primeira acima.")
+        else:
+            for _ix in _interactions:
+                st.write(
+                    f"- **{_ix['name']}** · {_ix.get('kind_label') or _ix['kind']} · "
+                    f"objetos: {', '.join(_ix.get('panel_labels') or [])} · "
+                    f"botões: {', '.join(_ix.get('button_labels') or [])}"
+                )
+            _ix_by_interaction = {item["id"]: item for item in _interactions}
+            _selected_ix_id = st.selectbox(
+                "Interação para testar, editar ou excluir",
+                options=list(_ix_by_interaction),
+                format_func=lambda value: _ix_by_interaction[value]["name"],
+                key=f"selected_interaction_{page_id}",
+            )
+            _selected_ix = _ix_by_interaction[_selected_ix_id]
+            if _ix_page is not None:
+                st.components.v1.html(
+                    _interaction_preview_html(_ix_page, _selected_ix),
+                    height=640,
+                )
+            with st.expander("Editar esta interação"):
+                _edit_name = st.text_input(
+                    "Nome", value=_selected_ix["name"],
+                    key=f"edit_ix_name_{_selected_ix_id}",
+                )
+                if _selected_ix["kind"] in ("abas", "passos"):
+                    _edit_panels = st.multiselect(
+                        "Painéis, na ordem", options=_ix_ids,
+                        default=[p for p in _selected_ix["panels"] if p in _ix_by_id],
+                        format_func=_ix_label,
+                        key=f"edit_ix_panels_{_selected_ix_id}",
+                    )
+                else:
+                    _current_panel = _selected_ix["panels"][0]
+                    _edit_panel = st.selectbox(
+                        "Objeto/grupo que aparece e desaparece",
+                        options=_ix_ids,
+                        index=_ix_ids.index(_current_panel)
+                        if _current_panel in _ix_ids else 0,
+                        format_func=_ix_label,
+                        key=f"edit_ix_panel_{_selected_ix_id}",
+                    )
+                    _edit_panels = [_edit_panel]
+                _edit_labels_text = st.text_input(
+                    "Nomes/texto, separado por vírgula (opcional)",
+                    value=", ".join(_selected_ix.get("labels") or []),
+                    key=f"edit_ix_labels_{_selected_ix_id}",
+                )
+                _ix_edit_cols = st.columns(2)
+                if _ix_edit_cols[0].button(
+                    "Salvar e regenerar", key="update_interaction",
+                    disabled=not _edit_panels,
+                ):
+                    try:
+                        _backup_note = _ix_backup()
+                        update_interaction(
+                            report_dir, _selected_ix_id, _edit_name,
+                            _edit_panels,
+                            [part.strip() for part in _edit_labels_text.split(",")
+                             if part.strip()],
+                        )
+                        st.success("Interação regenerada, sem duplicar." + _backup_note)
+                        st.rerun()
+                    except (OSError, ValueError) as error:
+                        st.error(f"Não foi possível editar: {error}")
+                if _ix_edit_cols[1].button(
+                    "Excluir interação", key="delete_interaction",
+                ):
+                    try:
+                        _backup_note = _ix_backup()
+                        _msg = delete_interaction(report_dir, _selected_ix_id)
+                        st.success(_msg + _backup_note)
+                        st.rerun()
+                    except (OSError, ValueError) as error:
+                        st.error(f"Não foi possível excluir: {error}")
 
 
 with tab_json:
