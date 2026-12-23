@@ -160,7 +160,7 @@ _CSS = """
 .canvas-donut-wrap svg { width: 100%; height: 100%; display: block; overflow: visible; }
 .canvas-donut-label { fill: var(--labels-color, currentColor); opacity: .88; }
 .canvas-donut-legend-text { fill: var(--legend-color, currentColor); opacity: .94; }
-.canvas-leader { stroke: currentColor; opacity: .38; stroke-width: 1; fill: none; }
+.canvas-leader { stroke: var(--labels-color, currentColor); opacity: .45; stroke-width: 1; fill: none; }
 .canvas-preview-rows i {
   display: block; height: .55cqw; margin: .55cqw 0; border-radius: 999px;
   background: currentColor; opacity: .16;
@@ -334,10 +334,16 @@ export default function (component) {
     const type = String(item.type || "")
     if (item.kind === "filter" || /slicer/i.test(type)) return "filter"
     if (/card/i.test(type) || type === "kpi") return "card"
-    if (/donut|pie/i.test(type)) return "donut"
+    // Tipo real manda na forma: pizza é cheia, rosca tem furo.
+    // Juntar os dois desenhava rosca onde o BI tem pizza.
+    if (/donut/i.test(type)) return "donut"
+    if (/pie/i.test(type)) return "pie"
+    if (/lineAnd.*Column/i.test(type)) return "combo"
+    if (/area/i.test(type)) return "area"
+    if (/scatter/i.test(type)) return "scatter"
     if (/bar/i.test(type) && !/column/i.test(type)) return "bar"
     if (/column/i.test(type)) return "column"
-    if (/line|area|scatter/i.test(type)) return "line"
+    if (/line/i.test(type)) return "line"
     if (/table|matrix|pivot/i.test(type)) return "table"
     if (/textbox/i.test(type)) return "textbox"
     if (/shape/i.test(type)) return "shape"
@@ -395,48 +401,90 @@ export default function (component) {
           `<span class="canvas-filter-pill"><b>${value}</b><i>×</i></span>` +
           '<span class="canvas-filter-arrow">▾</span></div>'
       }
-    } else if (kind === "donut") {
+    } else if (kind === "pie" || kind === "donut") {
       const fmt = fmtOf(item)
       const second = (kindIndex.get(item.id) || 0) % 2 === 1
-      const bigPct = second ? 99.8 : 72.4
-      const smallPct = second ? 0.2 : 27.6
-      const bigValue = second ? "730" : "5,90 Mi"
-      const smallValue = second ? "2" : "2,25 Mi"
+      // Exemplo com a cara do BI dele (SIM maior, NÃO menor); valor
+      // é exemplo, forma e tipo vêm do arquivo.
+      const bigPct = second ? 81.25 : 55.69
+      const smallPct = second ? 18.75 : 44.31
+      const bigValue = second ? "26" : "230"
+      const smallValue = second ? "6" : "183"
       const legendBottom = /bottom/i.test(String(fmt.legend_position || ""))
       const showLegend = fmt.legend_show !== false
       const showLabels = fmt.labels_show !== false
-      const cx = legendBottom || !showLegend ? 190 : 122
-      const cy = 108
-      const r = 80
-      const circumference = 2 * Math.PI * r
-      const smallArc = Math.max(circumference * smallPct / 100, 3)
+      const cx = legendBottom || !showLegend ? 190 : 126
+      const cy = 107
+      const outerR = 84
+      // Furo só na rosca, no tamanho gravado em
+      // slices.innerRadiusRatio (% do raio de fora; aceita 0–1
+      // também). Sem valor gravado, mantém o furo que a prévia
+      // já desenhava. Pizza ignora: é cheia por definição.
+      let innerRatio = Number(fmt.inner_radius_ratio)
+      if (!(innerRatio > 0)) innerRatio = 65
+      if (innerRatio <= 1) innerRatio *= 100
+      const innerR = kind === "donut"
+        ? outerR * clamp(innerRatio, 5, 95) / 100 : 0
       const labelSize = svgPt(item, fmt.labels_size, 10)
       const legendSize = svgPt(item, fmt.legend_size, 10)
       const pct = (v) => `(${v.toFixed(2).replace(".", ",")}%)`
+      const point = (angle, radius) => {
+        const rad = angle * Math.PI / 180
+        return [cx + radius * Math.cos(rad), cy + radius * Math.sin(rad)]
+      }
+      const slicePath = (startAngle, endAngle) => {
+        const [x1, y1] = point(startAngle, outerR)
+        const [x2, y2] = point(endAngle, outerR)
+        const largeArc = endAngle - startAngle > 180 ? 1 : 0
+        if (innerR <= 0) {
+          return `M ${cx} ${cy} L ${x1.toFixed(1)} ${y1.toFixed(1)} ` +
+            `A ${outerR} ${outerR} 0 ${largeArc} 1 ${x2.toFixed(1)} ${y2.toFixed(1)} Z`
+        }
+        const [ix2, iy2] = point(endAngle, innerR)
+        const [ix1, iy1] = point(startAngle, innerR)
+        return `M ${x1.toFixed(1)} ${y1.toFixed(1)} ` +
+          `A ${outerR} ${outerR} 0 ${largeArc} 1 ${x2.toFixed(1)} ${y2.toFixed(1)} ` +
+          `L ${ix2.toFixed(1)} ${iy2.toFixed(1)} ` +
+          `A ${innerR.toFixed(1)} ${innerR.toFixed(1)} 0 ${largeArc} 0 ` +
+          `${ix1.toFixed(1)} ${iy1.toFixed(1)} Z`
+      }
+      // Começa no topo, como o BI: SIM (c1) no sentido do relógio,
+      // NÃO (c2) fechando o círculo.
+      const startAngle = -90
+      const bigEnd = startAngle + bigPct * 3.6
+      const borderColor = fmt.slice_border_show === false
+        ? "none" : (fmt.slice_border_color || fmt.background || "#fff")
+      const borderWidth = clamp(Number(fmt.slice_border_size) || 2, 0, 6)
+      const slicesSvg =
+        `<path d="${slicePath(startAngle, bigEnd)}" fill="var(--c1)" ` +
+        `stroke="${borderColor}" stroke-width="${borderWidth}"/>` +
+        `<path d="${slicePath(bigEnd, startAngle + 360)}" fill="var(--c2)" ` +
+        `stroke="${borderColor}" stroke-width="${borderWidth}"/>`
+      const leader = (angle, labelX, labelY, value, share) => {
+        const [ex, ey] = point(angle, outerR)
+        const elbowX = labelX + 42
+        return `<polyline class="canvas-leader" points="` +
+          `${ex.toFixed(1)},${ey.toFixed(1)} ${elbowX},${labelY + 4} ${labelX + 34},${labelY + 4}"/>` +
+          `<text class="canvas-donut-label" font-size="${labelSize}" x="${labelX}" y="${labelY}">${value}</text>` +
+          `<text class="canvas-donut-label" font-size="${labelSize}" x="${labelX}" y="${labelY + 14}">${pct(share)}</text>`
+      }
       const dataLabels = showLabels
-        ? `<polyline class="canvas-leader" points="${cx - 58},166 ${cx - 80},188 ${cx - 94},188"/>` +
-          `<text class="canvas-donut-label" font-size="${labelSize}" x="${cx - 108}" y="202">${bigValue}</text>` +
-          `<text class="canvas-donut-label" font-size="${labelSize}" x="${cx - 108}" y="216">${pct(bigPct)}</text>` +
-          `<polyline class="canvas-leader" points="${cx - 24},34 ${cx - 40},16 ${cx - 54},16"/>` +
-          `<text class="canvas-donut-label" font-size="${labelSize}" x="${cx - 108}" y="18">${smallValue}</text>` +
-          `<text class="canvas-donut-label" font-size="${labelSize}" x="${cx - 108}" y="32">${pct(smallPct)}</text>`
+        ? leader(Math.min(bigEnd - 18, 115), cx - 112, 202, bigValue, bigPct) +
+          leader(startAngle - smallPct * 1.8, cx - 112,
+            second ? 18 : 54, smallValue, smallPct)
         : ""
       const legendSvg = showLegend && !legendBottom
-        ? `<circle cx="240" cy="68" r="4.6" fill="var(--c1)"/>` +
-          `<text class="canvas-donut-legend-text" font-size="${legendSize}" x="253" y="72">Não</text>` +
-          `<circle cx="240" cy="94" r="4.6" fill="var(--c2)"/>` +
-          `<text class="canvas-donut-legend-text" font-size="${legendSize}" x="253" y="98">Sim</text>`
+        ? `<circle cx="244" cy="66" r="4.6" fill="var(--c1)"/>` +
+          `<text class="canvas-donut-legend-text" font-size="${legendSize}" x="257" y="70">SIM</text>` +
+          `<circle cx="244" cy="92" r="4.6" fill="var(--c2)"/>` +
+          `<text class="canvas-donut-legend-text" font-size="${legendSize}" x="257" y="96">NÃO</text>`
         : ""
       wrap.innerHTML =
         '<div class="canvas-donut-wrap"><svg viewBox="0 0 380 220" preserveAspectRatio="xMidYMid meet">' +
-        `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--c1)" stroke-width="34"/>` +
-        `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--c2)" stroke-width="34" ` +
-        `stroke-dasharray="${smallArc} ${circumference - smallArc}" ` +
-        `transform="rotate(-90 ${cx} ${cy})"/>` +
-        dataLabels + legendSvg +
+        slicesSvg + dataLabels + legendSvg +
         "</svg></div>" +
-        (showLegend && legendBottom ? legendHtml(["Não", "Sim"]) : "")
-    } else if (kind === "column") {
+        (showLegend && legendBottom ? legendHtml(["SIM", "NÃO"]) : "")
+    } else if (kind === "column" || kind === "combo") {
       const fmt = fmtOf(item)
       const second = (kindIndex.get(item.id) || 0) % 2 === 1
       const groups = second
@@ -448,19 +496,35 @@ export default function (component) {
       const dataSize = svgPt(item, fmt.labels_size, 10)
       const axisSize = svgPt(item, fmt.axis_size, 10)
       const catSize = svgPt(item, fmt.cat_axis_size, 10)
+      // Empilhada é uma coluna só com pedaços; agrupada é uma
+      // coluna por série, lado a lado. Combinado ganha a linha
+      // por cima das colunas.
+      const stacked = /stacked/i.test(String(item.type || ""))
       let bars = ""
       groups.forEach(([a, b, name], g) => {
         const x = 88 + g * 152
         const hA = a / maxValue * plotH
         const hB = Math.max(b / maxValue * plotH, 3)
-        bars += `<rect x="${x}" y="${baseY - hA}" width="30" height="${hA}" fill="var(--c1)"/>` +
-          `<rect x="${x + 34}" y="${baseY - hB}" width="30" height="${hB}" fill="var(--c2)"/>` +
-          (fmt.labels_show === false ? "" :
-            `<text class="canvas-data-label" font-size="${dataSize}" x="${x + 15}" y="${baseY - hA - 6}" text-anchor="middle">${a}</text>` +
-            `<text class="canvas-data-label" font-size="${dataSize}" x="${x + 49}" y="${baseY - hB - 6}" text-anchor="middle">${b}</text>`) +
+        bars += stacked
+          ? `<rect x="${x + 10}" y="${baseY - hA}" width="44" height="${hA}" fill="var(--c1)"/>` +
+            `<rect x="${x + 10}" y="${baseY - hA - hB}" width="44" height="${hB}" fill="var(--c2)"/>` +
+            (fmt.labels_show === false ? "" :
+              `<text class="canvas-data-label" font-size="${dataSize}" x="${x + 32}" y="${baseY - hA - hB - 6}" text-anchor="middle">${a + b}</text>`)
+          : `<rect x="${x}" y="${baseY - hA}" width="30" height="${hA}" fill="var(--c1)"/>` +
+            `<rect x="${x + 34}" y="${baseY - hB}" width="30" height="${hB}" fill="var(--c2)"/>` +
+            (fmt.labels_show === false ? "" :
+              `<text class="canvas-data-label" font-size="${dataSize}" x="${x + 15}" y="${baseY - hA - 6}" text-anchor="middle">${a}</text>` +
+              `<text class="canvas-data-label" font-size="${dataSize}" x="${x + 49}" y="${baseY - hB - 6}" text-anchor="middle">${b}</text>`)
+        bars +=
           `<text class="canvas-cat-label" font-size="${catSize}" x="${x + 32}" y="197" text-anchor="middle">${name}</text>` +
           `<text class="canvas-cat-label" font-size="${catSize}" x="${x + 32}" y="211" text-anchor="middle">CATEGORIA…</text>`
       })
+      if (kind === "combo") {
+        bars += '<polyline points="120,74 272,44" fill="none" ' +
+          'stroke="var(--c2)" stroke-width="4" stroke-linejoin="round"/>' +
+          '<circle cx="120" cy="74" r="5" fill="var(--c2)"/>' +
+          '<circle cx="272" cy="44" r="5" fill="var(--c2)"/>'
+      }
       const ticks = second ? [0, 20, 40] : [0, 10, 20]
       wrap.innerHTML = '<div class="canvas-plot"><svg viewBox="0 0 380 216" preserveAspectRatio="none">' +
         ticks.map((v) => {
@@ -480,19 +544,34 @@ export default function (component) {
         (fmt.grid_show === false ? "" : [48, 223].map((x) =>
           `<line class="canvas-grid-line" x1="${x}" x2="${x}" y1="22" y2="188"/>`).join("")) +
         `<text class="canvas-cat-label" font-size="${catSize}" x="40" y="113" text-anchor="end">0–3</text>` +
-        `<rect x="48" y="84" width="228" height="50" fill="var(--c1)"/>` +
+        (/stacked/i.test(String(item.type || ""))
+          ? '<rect x="48" y="84" width="160" height="50" fill="var(--c1)"/>' +
+            '<rect x="208" y="84" width="68" height="50" fill="var(--c2)"/>'
+          : '<rect x="48" y="84" width="228" height="50" fill="var(--c1)"/>') +
         (fmt.labels_show === false ? "" :
           `<text class="canvas-data-label" font-size="${dataSize}" x="284" y="113">64</text>`) +
         [0, 50].map((v, i) =>
           `<text class="canvas-axis-label" font-size="${axisSize}" x="${48 + i * 175}" y="206" text-anchor="middle">${v}</text>`).join("") +
         "</svg></div>"
-    } else if (kind === "line") {
+    } else if (kind === "line" || kind === "area" || kind === "scatter") {
       const fmt = fmtOf(item)
+      const points = "52,128 110,92 168,108 226,58 284,76 360,38"
+      // Área é a linha com o miolo pintado; dispersão é só ponto,
+      // sem linha ligando.
+      const seriesSvg = kind === "scatter"
+        ? points.split(" ").map((pair) => {
+            const [x, y] = pair.split(",")
+            return `<circle cx="${x}" cy="${y}" r="6" fill="var(--c1)"/>`
+          }).join("")
+        : (kind === "area"
+            ? `<polygon points="52,158 ${points} 360,158" fill="var(--c1)" opacity="0.32"/>`
+            : "") +
+          `<polyline points="${points}" fill="none" ` +
+          'stroke="var(--c1)" stroke-width="4" stroke-linejoin="round"/>'
       wrap.innerHTML = '<div class="canvas-plot"><svg viewBox="0 0 380 178" preserveAspectRatio="none">' +
         (fmt.grid_show === false ? "" : [30, 70, 110, 150].map((y) =>
           `<line class="canvas-grid-line" x1="44" x2="372" y1="${y}" y2="${y}"/>`).join("")) +
-        '<polyline points="52,128 110,92 168,108 226,58 284,76 360,38" fill="none" ' +
-        'stroke="var(--c1)" stroke-width="4" stroke-linejoin="round"/></svg></div>' +
+        seriesSvg + "</svg></div>" +
         (fmt.legend_show === false ? "" : legendHtml(["Série A"]))
     } else if (kind === "table") {
       wrap.innerHTML = '<div class="canvas-preview-rows">' +
@@ -699,7 +778,7 @@ export default function (component) {
     const node = document.createElement("div")
     const kind = kindOf(item)
     node.className = "canvas-object " + kind +
-      (["donut", "column", "bar", "line", "table"].includes(kind) ? " chart" : "")
+      (["pie", "donut", "column", "combo", "bar", "line", "area", "scatter", "table"].includes(kind) ? " chart" : "")
     node.setAttribute("role", "group")
     node.setAttribute("tabindex", "0")
     node.setAttribute("aria-label", `${item.label}, ${item.type}`)

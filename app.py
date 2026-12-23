@@ -917,14 +917,76 @@ def _mini_viz_html(concept: dict[str, Any], visual: dict[str, Any], index: int) 
             f'Categoria {j + 1} · {pct}%</div>'
             for j, pct in enumerate((42, 26, 18, 14))
         )
+        # Pizza é cheia; só a rosca ganha furo, no tamanho gravado.
+        mask = ""
+        if "donut" in vtype.lower():
+            ratio = (visual.get("format") or {}).get("inner_radius_ratio")
+            try:
+                ratio = float(ratio)
+            except (TypeError, ValueError):
+                ratio = 65.0
+            if ratio <= 1:
+                ratio *= 100
+            ratio = min(max(ratio, 5.0), 95.0)
+            mask = (
+                f'-webkit-mask:radial-gradient(circle,transparent {ratio:.0f}%,#000 {ratio + 1:.0f}%);'
+                f'mask:radial-gradient(circle,transparent {ratio:.0f}%,#000 {ratio + 1:.0f}%)'
+            )
         return (
             f'<div style="display:flex;align-items:center;gap:.8rem;'
             f'margin-top:.5rem">'
             f'<div style="width:min(42%,6.5rem);aspect-ratio:1;border-radius:50%;'
-            f'flex:none;background:conic-gradient({stops});'
-            f'-webkit-mask:radial-gradient(circle,transparent 54%,#000 55%);'
-            f'mask:radial-gradient(circle,transparent 54%,#000 55%)"></div>'
+            f'flex:none;background:conic-gradient({stops});{mask}"></div>'
             f'<div style="display:grid;gap:.28rem">{legend}</div></div>'
+        )
+    vlow = vtype.lower()
+    if "bar" in vlow and "column" not in vlow:
+        # Barra deitada, não coluna em pé.
+        widths = (88, 64, 76, 48)
+        rows = "".join(
+            f'<div style="display:flex;align-items:center;gap:.4rem">'
+            f'<span style="font-size:.58rem;color:{concept["card_muted"]};'
+            f'width:2.2rem;text-align:right">Cat {j + 1}</span>'
+            f'<span style="height:.72rem;width:{w}%;background:{accent};'
+            f'border-radius:0 5px 5px 0"></span></div>'
+            for j, w in enumerate(widths)
+        )
+        return f'<div style="display:grid;gap:.42rem;margin-top:.7rem">{rows}</div>'
+    if "lineand" in vlow:
+        # Combinado: coluna embaixo, linha por cima.
+        cols = "".join(
+            f'<rect x="{x}" y="{78 - h}" width="18" height="{h}" '
+            f'fill="{accent}" opacity="0.75"/>'
+            for x, h in ((18, 42), (58, 58), (98, 48), (138, 66))
+        )
+        return (
+            f'<svg viewBox="0 0 166 84" style="width:100%;height:62%;'
+            f'margin-top:.7rem;display:block">{cols}'
+            f'<polyline points="27,30 67,20 107,26 147,12" fill="none" '
+            f'stroke="{colors[1] if len(colors) > 1 else accent}" '
+            f'stroke-width="3" stroke-linejoin="round"/></svg>'
+        )
+    if "line" in vlow or "area" in vlow or "scatter" in vlow:
+        points = "8,64 38,44 68,54 98,28 128,38 158,16"
+        if "scatter" in vlow and "line" not in vlow:
+            series = "".join(
+                f'<circle cx="{x}" cy="{y}" r="4" fill="{accent}"/>'
+                for x, y in (pair.split(",") for pair in points.split())
+            )
+        else:
+            fill = (
+                f'<polygon points="8,78 {points} 158,78" '
+                f'fill="{accent}" opacity="0.32"/>'
+                if "area" in vlow else ""
+            )
+            series = (
+                fill
+                + f'<polyline points="{points}" fill="none" '
+                f'stroke="{accent}" stroke-width="3" stroke-linejoin="round"/>'
+            )
+        return (
+            f'<svg viewBox="0 0 166 84" style="width:100%;height:62%;'
+            f'margin-top:.7rem;display:block">{series}</svg>'
         )
     # Barras/colunas: série única na cor de impacto, como no Desktop
     # (dataColors[0]); grade e eixo discretos, rótulo no topo.

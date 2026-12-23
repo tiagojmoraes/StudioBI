@@ -635,6 +635,13 @@ def _visual_format(
     take("labels_color", labels, "color", "fontColor")
     take("labels_size", labels, "fontSize")
     take("labels_font", labels, "fontFamily")
+    take("labels_style", labels, "labelStyle")
+    take("labels_position", labels, "labelPosition", "position")
+    # Rosca: o tamanho do furo fica em slices.innerRadiusRatio
+    # (percentual do raio de fora). Pizza não tem furo: quem manda
+    # é o tipo do visual, não este valor.
+    slices = first(objects, "slices")
+    take("inner_radius_ratio", slices, "innerRadiusRatio", "innerRadius")
     for prefix, card in (("axis", "valueAxis"), ("cat_axis", "categoryAxis")):
         axis = first(objects, card)
         take(f"{prefix}_color", axis, "labelColor", "fontColor")
@@ -652,6 +659,12 @@ def _visual_format(
     ]
     if series:
         fmt["series_colors"] = series
+    for props in _card_props(objects, "dataPoint"):
+        take("slice_border_color", props, "borderColor")
+        take("slice_border_size", props, "borderSize")
+        take("slice_border_show", props, "borderShow")
+        if "slice_border_color" in fmt:
+            break
 
     # "value"/"label" existem no cartão e no filtro com sentidos
     # diferentes: quem decide é o tipo do visual.
