@@ -61,9 +61,11 @@ _CSS = """
 }
 .canvas-object.chart .canvas-object-label,
 .canvas-object.filter .canvas-object-label { text-align: center; }
+.canvas-object.filter { padding: 0.3cqw 0.55cqw 0.38cqw; }
 .canvas-object.filter .canvas-object-label {
   font-size: var(--filter-label-size, var(--title-size, 0.8cqw));
-  font-weight: 600; -webkit-line-clamp: 1; color: var(--filter-label-color, var(--title, inherit));
+  font-weight: 600; -webkit-line-clamp: 1; line-height: 1.15;
+  color: var(--filter-label-color, var(--title, inherit));
 }
 .canvas-object.card .canvas-object-label {
   display: flex; align-items: center; gap: .34cqw;
@@ -78,9 +80,14 @@ _CSS = """
   flex: 1; min-height: 0; margin-top: 0.14cqw; position: relative;
   pointer-events: none; display: flex; flex-direction: column;
 }
-.canvas-object.card .canvas-object-preview,
-.canvas-object.filter .canvas-object-preview {
+.canvas-object.card .canvas-object-preview {
   margin-top: 0; justify-content: center; padding-bottom: .34cqw;
+}
+/* Filtro como o BI desenha: rótulo em cima, caixa de seleção
+   ocupando o resto da altura, inteira dentro do quadro. */
+.canvas-object.filter .canvas-object-preview {
+  margin-top: .16cqw; justify-content: flex-start; padding-bottom: 0;
+  min-height: 0;
 }
 .canvas-card-value {
   font-size: var(--value-size, 1.58cqw); font-weight: 600; line-height: 1.1;
@@ -88,16 +95,52 @@ _CSS = """
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .canvas-filter-box {
+  flex: 1; min-height: 0; box-sizing: border-box;
   display: flex; align-items: center; justify-content: space-between;
   gap: .5cqw; border: 1px solid color-mix(in srgb, var(--filter-box-border, var(--muted, #9db8d2)) 62%, var(--surface, #fff));
   border-radius: var(--filter-box-radius, .36cqw);
-  padding: .4cqw .55cqw; font-size: var(--filter-value-size, .78cqw); line-height: 1.25;
+  padding: .16cqw .45cqw .16cqw .3cqw;
+  font-size: var(--filter-value-size, .78cqw); line-height: 1.2;
   color: var(--filter-value-color, inherit);
   background: var(--filter-box-background, color-mix(in srgb, var(--surface, #fff) 42%, #fff));
   box-shadow: 0 1px 3px rgba(30,60,90,.05) inset;
+  overflow: hidden;
 }
-.canvas-filter-box b { font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.canvas-filter-box span { opacity: .5; flex: none; font-size: .82em; }
+.canvas-filter-pill {
+  display: inline-flex; align-items: center; gap: .3cqw;
+  max-width: calc(100% - 1.1cqw); min-width: 0;
+  padding: .14cqw .32cqw .14cqw .42cqw;
+  border-radius: var(--filter-pill-radius, .28cqw);
+  background: var(--filter-pill-background,
+    color-mix(in srgb, var(--c1) 16%, #fff));
+  color: var(--filter-pill-color, var(--filter-value-color, inherit));
+  white-space: nowrap; overflow: hidden;
+}
+.canvas-filter-pill b {
+  font-weight: 400; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis;
+}
+.canvas-filter-pill i {
+  font-style: normal; flex: none; opacity: .75; font-size: .92em;
+  line-height: 1;
+}
+.canvas-filter-arrow {
+  flex: none; opacity: .62; font-size: .9em; line-height: 1;
+  color: var(--filter-arrow-color, inherit);
+}
+.canvas-filter-list { flex: 1; min-height: 0; overflow: hidden; }
+.canvas-filter-list div {
+  display: flex; align-items: center; gap: .35cqw;
+  font-size: var(--filter-value-size, .78cqw); line-height: 1.45;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.canvas-filter-list i {
+  flex: none; width: .62cqw; height: .62cqw; border-radius: .14cqw;
+  border: 1px solid var(--filter-box-border, var(--muted, #9db8d2));
+  font-style: normal; font-size: .5cqw; line-height: .62cqw;
+  text-align: center; color: var(--filter-pill-color, inherit);
+  background: var(--filter-pill-background, transparent);
+}
 .canvas-legend {
   display: flex; gap: .95cqw; justify-content: center; flex: none;
   font-size: var(--legend-size, .68cqw); color: var(--legend-color, inherit);
@@ -277,7 +320,15 @@ export default function (component) {
   // O valor real vem do modelo, no Power BI.
   const exampleValues = ["42,10 Mi", "1,25 Mi", "6,80 Mil", "78,40 Mil", "7,15 Mi",
     "2,40 Mi", "4,35 Mi", "890,00 Mil", "12,50 Mi", "3,60 Mi", "980,00 Mil", "15,00 Mi"]
-  const filterValues = ["+2", "JAN ×", "25 ×", "Todos ×", "Selecionar"]
+  // Valor de exemplo com a cara do filtro (o selecionado real é do
+  // modelo/usuário): ano mostra ano, mês mostra mês, filial um nome.
+  const filterExample = (item) => {
+    const name = String(item.label || "").toLowerCase()
+    if (/ano|year/.test(name)) return "26"
+    if (/m[êe]s|month/.test(name)) return "AUG"
+    if (/filia|planta|unidade/.test(name)) return "Planta Araraquara"
+    return "Selecionado"
+  }
   const cardIcons = ["▣", "◆", "●", "▲", "⬢", "■", "◈", "⬟", "✦"]
   const kindOf = (item) => {
     const type = String(item.type || "")
@@ -330,9 +381,20 @@ export default function (component) {
     if (kind === "card") {
       wrap.innerHTML = `<div class="canvas-card-value">${exampleFor(item)}</div>`
     } else if (kind === "filter") {
-      const value = filterValues[(kindIndex.get(item.id) || 0) % filterValues.length]
-      wrap.innerHTML =
-        `<div class="canvas-filter-box"><b>${value}</b><span>▾</span></div>`
+      const fmt = fmtOf(item)
+      const value = filterExample(item)
+      if (/list|lista/i.test(String(fmt.filter_mode || "")) &&
+          !/dropdown|suspensa/i.test(String(fmt.filter_mode || ""))) {
+        wrap.innerHTML = '<div class="canvas-filter-list">' +
+          [value, "Outra opção", "Mais uma"].map((option, i) =>
+            `<div><i>${i === 0 ? "✓" : ""}</i>${option}</div>`).join("") +
+          "</div>"
+      } else {
+        wrap.innerHTML =
+          '<div class="canvas-filter-box">' +
+          `<span class="canvas-filter-pill"><b>${value}</b><i>×</i></span>` +
+          '<span class="canvas-filter-arrow">▾</span></div>'
+      }
     } else if (kind === "donut") {
       const fmt = fmtOf(item)
       const second = (kindIndex.get(item.id) || 0) % 2 === 1
@@ -566,11 +628,21 @@ export default function (component) {
     )
     node.style.setProperty("--value-size", `${valueCqw.toFixed(3)}cqw`)
     if (fmt.value_color) node.style.setProperty("--value-color", fmt.value_color)
-    node.style.setProperty("--filter-label-size", ptCqw(fmt.filter_label_size, 11))
+    // Rótulo e valor encolhem com a altura do filtro para a caixa
+    // caber inteira, como o BI faz, em vez de cortar embaixo.
+    const filterLabelCqw = Math.min(
+      (Number(fmt.filter_label_size) > 0 ? Number(fmt.filter_label_size) : 11) * 133.33 / pageWidth,
+      heightCqw * 0.3,
+    )
+    node.style.setProperty("--filter-label-size", `${filterLabelCqw.toFixed(3)}cqw`)
     if (fmt.filter_label_color) {
       node.style.setProperty("--filter-label-color", fmt.filter_label_color)
     }
-    node.style.setProperty("--filter-value-size", ptCqw(fmt.filter_value_size, 11))
+    const filterValueCqw = Math.min(
+      (Number(fmt.filter_value_size) > 0 ? Number(fmt.filter_value_size) : 11) * 133.33 / pageWidth,
+      heightCqw * 0.28,
+    )
+    node.style.setProperty("--filter-value-size", `${filterValueCqw.toFixed(3)}cqw`)
     if (fmt.filter_value_color) {
       node.style.setProperty("--filter-value-color", fmt.filter_value_color)
     }
@@ -583,6 +655,19 @@ export default function (component) {
     if (Number(fmt.filter_box_radius) > 0) {
       node.style.setProperty("--filter-box-radius",
         `min(${(Number(fmt.filter_box_radius) * 100 / pageWidth).toFixed(3)}cqw, 0.6cqw)`)
+    }
+    if (fmt.filter_pill_background) {
+      node.style.setProperty("--filter-pill-background", fmt.filter_pill_background)
+    }
+    if (fmt.filter_pill_color) {
+      node.style.setProperty("--filter-pill-color", fmt.filter_pill_color)
+    }
+    if (Number(fmt.filter_pill_radius) > 0) {
+      node.style.setProperty("--filter-pill-radius",
+        `min(${(Number(fmt.filter_pill_radius) * 100 / pageWidth).toFixed(3)}cqw, 0.45cqw)`)
+    }
+    if (fmt.filter_arrow_color) {
+      node.style.setProperty("--filter-arrow-color", fmt.filter_arrow_color)
     }
     node.style.setProperty("--legend-size", ptCqw(fmt.legend_size, 10))
     if (fmt.legend_color) node.style.setProperty("--legend-color", fmt.legend_color)

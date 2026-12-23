@@ -676,10 +676,22 @@ def _visual_format(
         take("filter_value_color", filter_value, "fontColor")
         take("filter_value_size", filter_value, "textSize", "fontSize")
         take("filter_value_font", filter_value, "fontFamily")
-        box = first(objects, "search") or first(objects, "selectionBox")
+        # Caixa suspensa é dropdownButton; search/selectionBox são
+        # a busca e a caixa de seleção da lista. Pílula do item
+        # selecionado vem de pills (listSlicer) ou items (antigo).
+        box = (first(objects, "dropdownButton")
+               or first(objects, "selectionBox")
+               or first(objects, "search"))
         take("filter_box_background", box, "backgroundColor")
         take("filter_box_border", box, "borderColor")
         take("filter_box_radius", box, "cornerRadius")
+        take("filter_arrow_color", box, "iconColor")
+        pill = first(objects, "pills") or first(objects, "items")
+        take("filter_pill_background", pill, "backgroundColor")
+        take("filter_pill_color", pill, "fontColor")
+        take("filter_pill_radius", pill, "cornerRadius")
+        general = first(objects, "general")
+        take("filter_mode", general, "mode", "slicerMode", "orientation")
     # Forma/texto/botão (kit de componentes): a prévia desenha o
     # objeto como ele é, não como bloco genérico da paleta.
     general = first(objects, "general")
