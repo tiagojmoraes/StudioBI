@@ -579,19 +579,16 @@ export default function (component) {
     // Formatação gravada no visual.json manda; sem ela, vale a paleta
     // do conceito (é o que o tema aplicaria no Power BI).
     const fmt = fmtOf(item)
-    const faixaFilter = item.kind === "filter" && data.pattern === "faixa_executiva"
+    // Fundo da página muda só o fundo do palco: quadro nenhum ganha
+    // cor nova por causa do desenho de fundo escolhido.
     const surface = fmt.background_show === false
       ? "transparent"
       : (fmt.background || palette.surface || "#FFFFFF")
     const transparency = clamp(Number(fmt.background_transparency) || 0, 0, 100)
-    node.style.backgroundColor = faixaFilter
-      ? palette.secondary
-      : (transparency > 0 && surface !== "transparent"
-          ? `color-mix(in srgb, ${surface} ${100 - transparency}%, transparent)`
-          : surface)
-    node.style.color = faixaFilter
-      ? "#FFFFFF"
-      : (palette.card_foreground || palette.foreground)
+    node.style.backgroundColor = transparency > 0 && surface !== "transparent"
+      ? `color-mix(in srgb, ${surface} ${100 - transparency}%, transparent)`
+      : surface
+    node.style.color = palette.card_foreground || palette.foreground
     const ownSeries = Array.isArray(fmt.series_colors) ? fmt.series_colors : []
     node.style.setProperty("--c1", ownSeries[0] || seriesColors[0])
     node.style.setProperty("--c2", ownSeries[1] || seriesColors[1] || seriesColors[0])

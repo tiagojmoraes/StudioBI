@@ -949,11 +949,10 @@ def _target_positions(
     charts = [item for item in visuals if item["kind"] == "chart"]
     positions: dict[Path, dict[str, int]] = {}
 
-    header_height = (
-        min(137, round(height * 0.19))
-        if pattern == "faixa_executiva"
-        else min(116, round(height * 0.19))
-    )
+    # O fundo (pattern) não entra na conta do lugar: posição é só da
+    # arrumação, margem e espaçamento. Trocar o fundo não pode mover
+    # quadro nenhum, nem mudar o resultado de organizar depois.
+    header_height = min(116, round(height * 0.19))
     usable_width = max(width - 2 * margin, 1)
 
     if filters:
@@ -968,8 +967,8 @@ def _target_positions(
         )
         total_width = filter_width * len(filters) + filter_gap * (len(filters) - 1)
         start_x = max((width - total_width) // 2, margin)
-        filter_y = 63 if pattern == "faixa_executiva" else round(height * 0.08)
-        filter_height = 64 if pattern == "faixa_executiva" else 42
+        filter_y = round(height * 0.08)
+        filter_height = 42
         for index, visual in enumerate(filters):
             positions[visual["path"]] = {
                 "x": start_x + index * (filter_width + filter_gap),
@@ -1403,11 +1402,10 @@ def preview_svg(
         label = {"filter": "Filtro", "card": "Indicador", "chart": "Gráfico"}[
             visual["kind"]
         ]
+        # Fundo muda só o fundo: filtro não ganha cor nova por causa
+        # do desenho de fundo escolhido.
         fill = palette["surface"]
         text_color = palette.get("card_foreground", palette["foreground"])
-        if visual["kind"] == "filter" and pattern == "faixa_executiva":
-            fill = palette["secondary"]
-            text_color = "#FFFFFF"
         parts.append(
             f'<g><rect x="{x:g}" y="{y:g}" width="{visual_width:g}" '
             f'height="{visual_height:g}" rx="8" fill="{fill}" '
@@ -1876,6 +1874,27 @@ def _update_theme(
             "type": "RegisteredResources",
         },
     }
+    report_json_path.write_text(
+        json.dumps(report, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    _register_resources(
+        report_dir, ((THEME_NAME, "CustomTheme"), (BACKGROUND_NAME, "Image"))
+    )
+
+
+def _register_resources(
+    report_dir: Path, entries: tuple[tuple[str, str], ...]
+) -> None:
+    """Registra arquivo(s) em RegisteredResources, sem tocar no tema.
+
+    Gravar só o fundo usa isto com a imagem do fundo apenas: tema,
+    cor de quadro e posição ficam como estavam.
+    """
+    report_json_path = report_dir / "definition" / "report.json"
+    if not report_json_path.is_file():
+        raise FileNotFoundError(f"Não encontrei a definição do relatório: {report_json_path}")
+    report = _read_json(report_json_path)
     packages = report.setdefault("resourcePackages", [])
     registered = next(
         (item for item in packages if item.get("name") == "RegisteredResources"),
@@ -1889,7 +1908,7 @@ def _update_theme(
         }
         packages.append(registered)
     items = registered.setdefault("items", [])
-    for name, item_type in ((THEME_NAME, "CustomTheme"), (BACKGROUND_NAME, "Image")):
+    for name, item_type in entries:
         item = next((entry for entry in items if entry.get("name") == name), None)
         if item is None:
             items.append({"name": name, "path": name, "type": item_type})
@@ -2068,21 +2087,25 @@ def _update_visual_positions(
         )
 
 
-def _write_appearance(
+def _write_background(
     report_dir: Path,
     pages: list[dict[str, Any]],
     palette_key: str,
     pattern: str,
-    accent_color: str,
     title: str,
 ) -> None:
+    """Grava SÓ o fundo: imagem de fundo + apontamento nas páginas.
+
+    Não toca em tema, cor/formatação de quadro nem posição. As cores
+    do desenho de fundo vêm da paleta escolhida, porque são cor do
+    próprio fundo; o resto do relatório fica como estava.
+    """
     resources_dir = report_dir / "StaticResources" / "RegisteredResources"
     resources_dir.mkdir(parents=True, exist_ok=True)
     for page in pages:
         page_data = _read_json(page["path"])
         page_data.setdefault("width", CANVAS_WIDTH)
         page_data.setdefault("height", CANVAS_HEIGHT)
-        page_data["displayOption"] = "FitToPage"
         page_data.setdefault("objects", {})["background"] = [
             {
                 "properties": {
@@ -2120,7 +2143,45 @@ def _write_appearance(
         ),
         encoding="utf-8",
     )
+    _register_resources(report_dir, ((BACKGROUND_NAME, "Image"),))
+
+
+def _write_appearance(
+    report_dir: Path,
+    pages: list[dict[str, Any]],
+    palette_key: str,
+    pattern: str,
+    accent_color: str,
+    title: str,
+) -> None:
+    """Cara inteira (conceito): fundo + tema. Quadro é no chamador."""
+    _write_background(report_dir, pages, palette_key, pattern, title)
     _update_theme(report_dir, palette_key, accent_color)
+
+
+def apply_background(
+    report_dir: Path,
+    palette_key: str,
+    pattern: str,
+    title: str | None = None,
+) -> str:
+    """Grava só o fundo escolhido; posição, tema e quadro não mudam."""
+    report_dir = report_dir.expanduser().resolve()
+    if palette_key not in PALETTES or pattern not in PATTERNS:
+        raise ValueError("Paleta ou padrão inválido.")
+    if not (report_dir / "definition" / "report.json").is_file():
+        raise FileNotFoundError(
+            f"Não encontrei a definição do relatório: {report_dir / 'definition' / 'report.json'}"
+        )
+    _read_json(report_dir / "definition" / "report.json")
+    pages = _load_pages(report_dir)
+    title_text = validate_title(title) if title is not None else validate_title(pages[0]["name"])
+    _write_background(report_dir, pages, palette_key, pattern, title_text)
+    return (
+        f"Só o fundo gravado: {PATTERNS[pattern].lower()}. "
+        "Lugar, tamanho e cor dos quadros não mudaram. "
+        "Reabra o .pbip no Power BI Desktop para ver."
+    )
 
 
 def apply_appearance(

@@ -58,6 +58,7 @@ from layout_workbench import (
     PALETTES,
     PATTERNS,
     apply_appearance,
+    apply_background,
     align_visual_positions,
     calculate_page_layout,
     choose_pbip_file,
@@ -654,15 +655,17 @@ def _auto_arrange(
 ) -> None:
     """Reorganiza o rascunho com as configurações atuais, sem gravar.
 
-    É o que acontece ao mudar arrumação, fundo, margem ou espaçamento:
-    a prévia responde na hora e só o salvar grava no projeto.
+    Só arrumação, margem e espaçamento chamam isto: são os controles
+    de lugar e tamanho. Fundo e paleta não reorganiza nada — cada
+    controle mexe só no que é dele. Por isso o fundo nem entra na
+    conta das posições ("limpo" fixo, só para validar o parâmetro).
     """
     try:
         positions = calculate_page_layout(
             report_dir,
             page_id,
             st.session_state["layout_choice"],
-            st.session_state["pattern_choice"],
+            "limpo",
             st.session_state["margin_choice"],
             st.session_state["gap_choice"],
         )
@@ -1755,17 +1758,18 @@ with tab_layout:
             key="layout_choice",
             on_change=_auto_arrange,
             args=_config_args,
-            help="Reorganiza os quadros na prévia na hora. Só grava ao salvar.",
+            help="Muda só o lugar e o tamanho dos quadros na prévia, na hora. Não muda fundo nem cor. Só grava ao salvar.",
         )
     with toolbar[1]:
+        # Sem on_change de propósito: trocar o fundo muda só o fundo
+        # da prévia (o Streamlit redesenha sozinho). Nada de
+        # reorganizar posição nem recolorir quadro junto.
         pattern_choice = st.selectbox(
             "Fundo da página",
             options=_PATTERN_OPTIONS,
             format_func=lambda value: PATTERNS[value],
             key="pattern_choice",
-            on_change=_auto_arrange,
-            args=_config_args,
-            help="Muda o fundo da prévia na hora. Para gravar a cara inteira, use a aba Escolher a cara.",
+            help="Muda só o fundo da prévia, na hora — não mexe no lugar nem na cor dos quadros. Para gravar só o fundo, use a aba Escolher a cara.",
         )
     with toolbar[2]:
         palette_choice = st.selectbox(
@@ -1774,7 +1778,7 @@ with tab_layout:
             format_func=lambda value: PALETTES[value]["label"],
             key="palette_choice",
             on_change=_sync_palette_accent,
-            help="Recolore a prévia na hora. Para gravar a cara inteira, use a aba Escolher a cara.",
+            help="Muda só a cor da prévia, na hora — não mexe no lugar dos quadros nem no desenho do fundo. Para gravar, use a aba Escolher a cara.",
         )
     _swatches = "".join(
         f'<span style="background:{color}"></span>'
@@ -2146,32 +2150,46 @@ with tab_conceitos:
             st.caption("Feche o Power BI antes de aplicar; reabra depois para conferir.")
 
 
-    with st.expander("Usar as cores que escolhi na página (opcional)"):
-        if st.button(
-            "Gravar as cores que escolhi",
-            disabled=not report_title.strip(),
-            help="Grava fundo e cores escolhidos por você. Não mexe no lugar dos quadros.",
-        ):
+    with st.expander("Usar o fundo e as cores que escolhi na página (opcional)"):
+        def _gravar(somente_fundo: bool) -> None:
             try:
-                if backup_enabled:
-                    backup_path = create_backup(report_dir)
+                backup_path = create_backup(report_dir) if backup_enabled else None
+                if somente_fundo:
+                    message = apply_background(
+                        report_dir, palette_choice, pattern_choice, report_title,
+                    )
                 else:
-                    backup_path = None
-                message = apply_appearance(
-                    report_dir,
-                    palette_choice,
-                    pattern_choice,
-                    accent_color,
-                    report_title,
-                )
+                    message = apply_appearance(
+                        report_dir,
+                        palette_choice,
+                        pattern_choice,
+                        accent_color,
+                        report_title,
+                    )
             except (OSError, ValueError) as error:
-                _show_problem("Não deu para aplicar a aparência", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
+                _show_problem("Não deu para gravar", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
             else:
                 if backup_path:
                     _show_success(f"{message} Backup: {backup_path}")
                 else:
                     _show_success(message)
                 st.rerun()
+
+        _gravar_cols = st.columns(2)
+        with _gravar_cols[0]:
+            if st.button(
+                "Gravar só o fundo",
+                disabled=not report_title.strip(),
+                help="Grava só o fundo escolhido. Não mexe no lugar, no tamanho nem na cor dos quadros.",
+            ):
+                _gravar(somente_fundo=True)
+        with _gravar_cols[1]:
+            if st.button(
+                "Gravar fundo e cores",
+                disabled=not report_title.strip(),
+                help="Grava fundo e cores escolhidos por você. Não mexe no lugar dos quadros.",
+            ):
+                _gravar(somente_fundo=False)
 
 
 with tab_objetos:
