@@ -269,7 +269,23 @@ export default function (component) {
     `linear-gradient(180deg, color-mix(in srgb, ${palette.background} 86%, #fff), ` +
     `${palette.background} 42%)`
   stage.style.backgroundRepeat = "no-repeat"
-  if (data.pattern === "faixa_executiva") {
+  if (data.pattern === "arquivo") {
+    // Fundo como está gravado na página: imagem de fundo se houver,
+    // senão a cor da página (ou a do tema do projeto). Nada de
+    // desenho/paleta da sessão por cima do projeto recém-aberto.
+    const pageBg = data.page_background || {}
+    stage.style.backgroundColor = pageBg.color || palette.background
+    if (pageBg.image) {
+      const transparency = Math.min(Math.max(Number(pageBg.transparency) || 0, 0), 100)
+      stage.style.backgroundImage =
+        `linear-gradient(rgba(255,255,255,${transparency / 100}), ` +
+        `rgba(255,255,255,${transparency / 100})), url("${pageBg.image}")`
+      stage.style.backgroundSize = "100% 100%"
+    } else {
+      stage.style.backgroundImage = "none"
+    }
+    stage.style.backgroundRepeat = "no-repeat"
+  } else if (data.pattern === "faixa_executiva") {
     stage.style.backgroundImage =
       `linear-gradient(to bottom, ${palette.header} 0 7.3%, ` +
       `${palette.secondary} 7.3% 17.5%, ${palette.accent} 17.5% 18%, ` +
@@ -995,6 +1011,7 @@ def layout_canvas(
     palette: dict[str, Any],
     pattern: str,
     key: str,
+    page_background: dict[str, Any] | None = None,
     on_editor_state_change: Callable[[], None],
 ) -> Any:
     state = st.session_state.get(key, {})
@@ -1008,6 +1025,7 @@ def layout_canvas(
             "objects": objects,
             "palette": palette,
             "pattern": pattern,
+            "page_background": page_background or {},
             "editor_state": editor_state,
         },
         on_editor_state_change=on_editor_state_change,

@@ -549,40 +549,149 @@ def _visual_label(visual: dict[str, Any], fallback: str) -> str:
     return str(visual.get("visualType") or fallback)
 
 
-_THEME_COLORS_CACHE: dict[str, tuple[float, list[str]]] = {}
+# dataColors do tema base do Power BI (CY24SU10), para projeto sem
+# tema custom: é com estas cores que o BI pinta as séries e resolve
+# referência de tema (ThemeDataColor) quando não há tema próprio.
+DEFAULT_DATA_COLORS = [
+    "#118DFF", "#12239E", "#E66C37", "#6B007B", "#E044A7",
+    "#744EC2", "#D9B300", "#D64550", "#197278", "#1AAB40",
+]
+
+_THEME_CACHE: dict[str, tuple[tuple, dict[str, Any]]] = {}
+
+
+def _theme_document(report_dir: Path | None) -> dict[str, Any]:
+    """Tema custom ativo do projeto ({} se não houver).
+
+    O carimbo inclui o arquivo do tema: aplicar conceito regrava o
+    tema sem tocar no report.json, e a prévia tem que reler.
+    """
+    if report_dir is None:
+        return {}
+    report_file = report_dir / "definition" / "report.json"
+    try:
+        report = _read_json(report_file)
+    except (OSError, ValueError):
+        return {}
+    custom = ((report.get("themeCollection") or {}).get("customTheme") or {})
+    name = custom.get("name")
+    if not isinstance(name, str) or not name:
+        return {}
+    theme_file = (
+        report_dir / "StaticResources" / "RegisteredResources" / Path(name).name
+    )
+    try:
+        stat = theme_file.stat()
+        stamp = (report_file.stat().st_mtime, stat.st_mtime, stat.st_size)
+    except OSError:
+        return {}
+    cached = _THEME_CACHE.get(str(report_dir))
+    if cached and cached[0] == stamp:
+        return cached[1]
+    try:
+        theme = _read_json(theme_file)
+    except (OSError, ValueError):
+        theme = {}
+    if not isinstance(theme, dict):
+        theme = {}
+    _THEME_CACHE[str(report_dir)] = (stamp, theme)
+    return theme
 
 
 def _theme_colors(report_dir: Path | None) -> list[str]:
-    """dataColors do tema custom ativo, para resolver cor de tema."""
+    """dataColors que o BI usa neste projeto, para resolver cor de tema.
+
+    Com tema custom, são as cores dele; sem, as do tema base do
+    Power BI. Voltar lista vazia fazia a prévia cair na paleta da
+    sessão e pintar o projeto recém-aberto com cor de outro.
+    """
     if report_dir is None:
         return []
-    report_file = report_dir / "definition" / "report.json"
-    try:
-        stamp = report_file.stat().st_mtime
-    except OSError:
-        return []
-    cached = _THEME_COLORS_CACHE.get(str(report_dir))
-    if cached and cached[0] == stamp:
-        return cached[1]
-    colors: list[str] = []
-    try:
-        report = _read_json(report_file)
-        custom = ((report.get("themeCollection") or {}).get("customTheme") or {})
-        name = custom.get("name")
-        if isinstance(name, str) and name:
-            theme_file = (
-                report_dir / "StaticResources" / "RegisteredResources" / Path(name).name
-            )
-            if theme_file.is_file():
-                theme = _read_json(theme_file)
-                colors = [
-                    c for c in theme.get("dataColors") or []
-                    if isinstance(c, str)
-                ]
-    except (OSError, ValueError):
-        colors = []
-    _THEME_COLORS_CACHE[str(report_dir)] = (stamp, colors)
-    return colors
+    theme = _theme_document(report_dir)
+    colors = [
+        c for c in theme.get("dataColors") or []
+        if isinstance(c, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", c)
+    ]
+    return colors or list(DEFAULT_DATA_COLORS)
+
+
+def _theme_style_value(
+    theme: dict[str, Any], scope: str, card: str, prop: str
+) -> Any:
+    styles = ((theme.get("visualStyles") or {}).get(scope) or {}).get("*") or {}
+    for entry in styles.get(card) or []:
+        if isinstance(entry, dict) and prop in entry:
+            return _format_value(entry[prop])
+    return None
+
+
+def project_palette(report_dir: Path) -> dict[str, Any]:
+    """Paleta como está no arquivo: tema do projeto, não da sessão.
+
+    Projeto recém-aberto tem que aparecer com as cores dele. Antes a
+    prévia pintava tudo com a paleta escolhida na sessão (o padrão
+    Cyberpunk ou o último conceito), então trocar de projeto trazia
+    as cores do projeto anterior.
+    """
+    theme = _theme_document(report_dir)
+    colors = _theme_colors(report_dir)
+    text_classes = theme.get("textClasses") or {}
+
+    def text_class(name: str, prop: str) -> Any:
+        entry = text_classes.get(name)
+        return entry.get(prop) if isinstance(entry, dict) else None
+
+    surface = (
+        _theme_style_value(theme, "*", "background", "color")
+        or theme.get("background")
+        or "#FFFFFF"
+    )
+    card_foreground = (
+        theme.get("foreground")
+        or theme.get("firstLevelElements")
+        or text_class("label", "color")
+        or "#252423"
+    )
+    muted = (
+        theme.get("secondLevelElements")
+        or theme.get("foregroundNeutralSecondary")
+        or text_class("label", "color")
+        or "#605E5C"
+    )
+    # Fundo da página: estilo "page" do tema; sem ele, branco (é o
+    # padrão do BI). A cor/imagem gravada na página vence isto no
+    # canvas, página a página.
+    page_background = (
+        _theme_style_value(theme, "page", "background", "color")
+        or "#FFFFFF"
+    )
+    return {
+        "label": "Como está no arquivo",
+        "accent": theme.get("tableAccent") or colors[0],
+        "colors": colors,
+        "background": page_background,
+        "surface": surface,
+        "foreground": text_class("title", "color") or card_foreground,
+        "card_foreground": card_foreground,
+        "muted": muted,
+        "card_muted": muted,
+        "header": theme.get("secondaryBackground") or page_background,
+        "secondary": theme.get("secondaryBackground") or surface,
+        "title_color": (
+            _theme_style_value(theme, "*", "title", "fontColor")
+            or card_foreground
+        ),
+        "border_color": (
+            _theme_style_value(theme, "*", "border", "color") or "#E1DFDD"
+        ),
+        "title_font": (
+            _theme_style_value(theme, "*", "title", "fontFamily")
+            or text_class("header", "fontFace")
+            or "Segoe UI Semibold"
+        ),
+        "number_font": text_class("callout", "fontFace") or "Segoe UI Bold",
+        "radius": _theme_style_value(theme, "*", "border", "radius") or 8,
+    }
 
 
 def _shade(hex_color: str, percent: float) -> str:
@@ -671,8 +780,15 @@ def _image_data_uri(
                 item_name = item.get("ItemName")
     if not isinstance(item_name, str) or not item_name:
         return None
+    return _resource_data_uri(report_dir, item_name)
+
+
+def _resource_data_uri(
+    report_dir: Path, item_name: str
+) -> tuple[str, str] | None:
+    """Arquivo de RegisteredResources como data URI, com nome seguro."""
     safe_name = Path(item_name).name
-    if safe_name != item_name:
+    if safe_name != item_name or not safe_name:
         return None
     path = report_dir / "StaticResources" / "RegisteredResources" / safe_name
     try:
@@ -686,6 +802,39 @@ def _image_data_uri(
         mime = "image/svg+xml"
     encoded = base64.b64encode(data).decode("ascii")
     return f"data:{mime};base64,{encoded}", safe_name
+
+
+def _page_background(
+    page: dict[str, Any], report_dir: Path
+) -> dict[str, Any]:
+    """Fundo gravado na página: cor, imagem e transparência.
+
+    O fundo que o Studio grava é imagem (FundoExecutivo.svg) apontada
+    em objects.background; ler só a cor fazia a página abrir sem o
+    fundo dela e a prévia pintar com a paleta da sessão.
+    """
+    theme_colors = _theme_colors(report_dir)
+    props = (_card_props(page.get("objects") or {}, "background") or [{}])[0]
+    result: dict[str, Any] = {
+        "color": _format_value(props.get("color"), theme_colors),
+        "image": None,
+        "image_name": None,
+        "transparency": _format_value(props.get("transparency"), theme_colors),
+    }
+    image = props.get("image")
+    item_name = None
+    if isinstance(image, dict):
+        inner = image.get("image") or {}
+        url = inner.get("url") or {}
+        item = (url.get("expr") or {}).get("ResourcePackageItem") or {}
+        item_name = item.get("ItemName")
+        if not item_name:
+            item_name = _format_value(inner.get("name"), theme_colors)
+    if isinstance(item_name, str) and item_name:
+        loaded = _resource_data_uri(report_dir, item_name)
+        if loaded is not None:
+            result["image"], result["image_name"] = loaded
+    return result
 
 
 CARD_TYPES = {"cardVisual", "card", "multiRowCard", "kpi", "gauge"}
@@ -706,22 +855,16 @@ def _card_value_size(width: float, height: float) -> int:
     return max(12, min(32, int(min(by_height, by_width))))
 
 
-def _visual_format(
-    document: dict[str, Any], report_dir: Path | None = None
+def _format_from(
+    container: Any,
+    objects: Any,
+    visual_type: str,
+    theme_colors: list[str],
+    document: dict[str, Any] | None = None,
+    report_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Formatação real gravada no visual.json, para a prévia desenhar igual.
-
-    Lê fundo/borda/título de visualContainerObjects e legenda, rótulos,
-    eixos, cor da série, valor do cartão e caixa do filtro de objects.
-    O que não estiver gravado não entra: a prévia cai na paleta/conceito
-    escolhido, que é o que o tema aplicaria no Power BI.
-    """
-    visual = document.get("visual") or {}
-    container = visual.get("visualContainerObjects") or {}
-    objects = visual.get("objects") or {}
+    """Extrai a formatação de um conjunto de cards (visual ou tema)."""
     fmt: dict[str, Any] = {}
-
-    theme_colors = _theme_colors(report_dir)
 
     def take(key: str, props: dict[str, Any], *names: str) -> None:
         for name in names:
@@ -794,7 +937,7 @@ def _visual_format(
 
     # "value"/"label" existem no cartão e no filtro com sentidos
     # diferentes: quem decide é o tipo do visual.
-    visual_type = str(visual.get("visualType") or "").casefold()
+    visual_type = visual_type.casefold()
 
     def merged(card: str) -> dict[str, Any]:
         # Cartão novo guarda duas entradas: a primeira liga/desliga
@@ -896,10 +1039,88 @@ def _visual_format(
     take("obj_text_font", text_card, "fontFamily")
     # Imagem de verdade no canvas: o desenho/foto do recurso
     # registrado, não um bloco escrito "Imagem".
-    if visual_type == "image":
+    if visual_type == "image" and document is not None:
         image = _image_data_uri(document, report_dir)
         if image is not None:
             fmt["image_src"], fmt["image_name"] = image
+    return fmt
+
+
+# Peça desenhada não ganha fundo/borda/título de quadro do tema:
+# ela já nasce pintada e o BI não põe caixa de gráfico nela.
+_NO_THEME_CONTAINER = {
+    "textbox", "basicShape", "shape", "image", "actionButton",
+    "pageNavigator", "bookmarkNavigator", "visualGroup",
+}
+
+
+def _theme_format(
+    theme: dict[str, Any], visual_type: str, theme_colors: list[str]
+) -> dict[str, Any]:
+    """Formatação padrão que o tema do projeto aplica neste tipo.
+
+    Quadro sem formatação própria no visual.json não é quadro sem
+    cor: o BI pinta com o visualStyles do tema (o "*" e o do tipo).
+    Ignorar isto fazia a prévia cair na paleta da sessão.
+    """
+    styles = theme.get("visualStyles") or {}
+    container: dict[str, list[dict[str, Any]]] = {}
+    objects: dict[str, list[dict[str, Any]]] = {}
+    container_cards = {"background", "border", "title", "subTitle", "visualHeader"}
+    for scope in ("*", visual_type):
+        cards = ((styles.get(scope) or {}).get("*") or {})
+        if not isinstance(cards, dict):
+            continue
+        for card, entries in cards.items():
+            if not isinstance(entries, list):
+                continue
+            if visual_type in _NO_THEME_CONTAINER and card in container_cards:
+                continue
+            target = container if card in container_cards else objects
+            merged = target.setdefault(card, [])
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                entry = dict(entry)
+                selector_id = entry.pop("$id", None)
+                match = next(
+                    (
+                        item for item in merged
+                        if (item.get("selector") or {}).get("id") == selector_id
+                    ),
+                    None,
+                )
+                if match is None:
+                    match = {"properties": {}}
+                    if selector_id is not None:
+                        match["selector"] = {"id": selector_id}
+                    merged.append(match)
+                match["properties"].update(entry)
+    return _format_from(container, objects, visual_type, theme_colors)
+
+
+def _visual_format(
+    document: dict[str, Any], report_dir: Path | None = None
+) -> dict[str, Any]:
+    """Formatação como o BI mostra: tema do projeto + visual.json.
+
+    Lê fundo/borda/título de visualContainerObjects e legenda, rótulos,
+    eixos, cor da série, valor do cartão e caixa do filtro de objects.
+    O que o quadro não grava vem do tema gravado no projeto; o que o
+    quadro grava vence o tema, como no Power BI.
+    """
+    visual = document.get("visual") or {}
+    visual_type = str(visual.get("visualType") or "")
+    theme_colors = _theme_colors(report_dir)
+    fmt = _theme_format(_theme_document(report_dir), visual_type, theme_colors)
+    fmt.update(_format_from(
+        visual.get("visualContainerObjects") or {},
+        visual.get("objects") or {},
+        visual_type,
+        theme_colors,
+        document,
+        report_dir,
+    ))
     return fmt
 
 
@@ -1034,6 +1255,7 @@ def _load_pages(report_dir: Path) -> list[dict[str, Any]]:
                 "document": document,
             })
 
+        background_detail = _page_background(page, report_dir)
         pages.append({
             "path": page_file,
             "folder": page_folder,
@@ -1042,10 +1264,8 @@ def _load_pages(report_dir: Path) -> list[dict[str, Any]]:
             "height": height,
             "display_option": page.get("displayOption"),
             "visibility": page.get("visibility"),
-            "background": _format_value(
-                ((_card_props(page.get("objects") or {}, "background") or [{}])[0]).get("color"),
-                _theme_colors(report_dir),
-            ),
+            "background": background_detail["color"],
+            "background_detail": background_detail,
             "active": folder_name == active_page,
             "diagnostics": diagnostics,
             "visuals": visuals,
@@ -1057,6 +1277,7 @@ def _load_pages(report_dir: Path) -> list[dict[str, Any]]:
 
 def project_summary(report_dir: Path) -> list[dict[str, Any]]:
     pages = _load_pages(report_dir)
+    palette = project_palette(report_dir)
     return [
         {
             "name": page["name"],
@@ -1068,6 +1289,8 @@ def project_summary(report_dir: Path) -> list[dict[str, Any]]:
             "display_option": page.get("display_option"),
             "visibility": page.get("visibility"),
             "background": page.get("background"),
+            "background_detail": page.get("background_detail") or {},
+            "palette": palette,
             "active": page.get("active", False),
             "diagnostics": page.get("diagnostics", []),
             "visuals": [

@@ -74,9 +74,11 @@ from layout_workbench import (
 
 
 _POSITION_FIELDS = ("x", "y", "width", "height")
-_PALETTE_OPTIONS = tuple(PALETTES)
+# "arquivo" é o estado de abertura: fundo e cores como estão
+# gravados no projeto. Conceito/paleta só entra se a pessoa escolher.
+_PALETTE_OPTIONS = ("arquivo", *PALETTES)
 _LAYOUT_OPTIONS = tuple(LAYOUTS)
-_PATTERN_OPTIONS = tuple(PATTERNS)
+_PATTERN_OPTIONS = ("arquivo", *PATTERNS)
 _VISUAL_TYPE_LABELS = {
     "card": "Cartão de número",
     "slicer": "Filtro",
@@ -643,7 +645,12 @@ def _change_position(
 
 def _sync_palette_accent() -> None:
     palette_key = st.session_state["palette_choice"]
-    st.session_state["accent_choice"] = PALETTES[palette_key]["accent"]
+    if palette_key == "arquivo":
+        st.session_state["accent_choice"] = st.session_state.get(
+            "_file_accent", "#118DFF"
+        )
+    else:
+        st.session_state["accent_choice"] = PALETTES[palette_key]["accent"]
 
 
 _CONFIG_KEYS = (
@@ -1741,6 +1748,27 @@ except (OSError, ValueError, json.JSONDecodeError) as error:
     _show_problem("Não deu para abrir esse projeto", error, "Use Procurar outro… e escolha o arquivo .pbip do projeto.")
     st.stop()
 
+# Projeto recém-aberto mostra as cores dele, não as da sessão:
+# conceito, paleta e fundo escolhidos no projeto anterior não
+# atravessam para este. Só muda de cor quem escolher de propósito
+# (Cores da prévia / Ver prévia / Aplicar esta cara).
+_file_palette = pages[0].get("palette") or {}
+st.session_state["_file_accent"] = _file_palette.get("accent", "#118DFF")
+if st.session_state.get("_opened_report_dir") != str(report_dir):
+    st.session_state["_opened_report_dir"] = str(report_dir)
+    st.session_state["palette_choice"] = "arquivo"
+    st.session_state["pattern_choice"] = "arquivo"
+    st.session_state["accent_choice"] = st.session_state["_file_accent"]
+    for _stale in (
+        "concept_selected", "flow_concept_applied", "flow_layout_saved",
+        "flow_component_created", "flow_saved_any", "svg_edit",
+        "svg_edit_code", "svg_edit_error",
+    ):
+        st.session_state.pop(_stale, None)
+    for _key in list(st.session_state.keys()):
+        if str(_key).endswith("_config_baseline"):
+            del st.session_state[_key]
+
 page_by_id = {page["id"]: page for page in pages}
 page_ids = list(page_by_id)
 with st.sidebar:
@@ -1865,10 +1893,10 @@ with tab_layout:
     _margin_cap = max(min(page_width, page_height) // 2 - 1, 0)
     _gap_cap = max(min(page_width, page_height) // 2, 0)
     st.session_state.setdefault("layout_choice", _LAYOUT_OPTIONS[0])
-    st.session_state.setdefault("pattern_choice", "limpo")
-    st.session_state.setdefault("palette_choice", "cyberpunk_neon")
+    st.session_state.setdefault("pattern_choice", "arquivo")
+    st.session_state.setdefault("palette_choice", "arquivo")
     st.session_state.setdefault(
-        "accent_choice", PALETTES[st.session_state["palette_choice"]]["accent"]
+        "accent_choice", st.session_state.get("_file_accent", "#118DFF")
     )
     st.session_state.setdefault("margin_choice", min(24, _margin_cap))
     st.session_state.setdefault("gap_choice", min(14, _gap_cap))
@@ -1899,22 +1927,31 @@ with tab_layout:
         pattern_choice = st.selectbox(
             "Fundo da página",
             options=_PATTERN_OPTIONS,
-            format_func=lambda value: PATTERNS[value],
+            format_func=lambda value: (
+                "Como está no arquivo" if value == "arquivo" else PATTERNS[value]
+            ),
             key="pattern_choice",
-            help="Muda só o fundo da prévia, na hora — não mexe no lugar nem na cor dos quadros. Para gravar só o fundo, use a aba Escolher a cara.",
+            help="Começa como está no arquivo. Muda só o fundo da prévia, na hora — não mexe no lugar nem na cor dos quadros. Para gravar só o fundo, use a aba Escolher a cara.",
         )
     with toolbar[2]:
         palette_choice = st.selectbox(
             "Cores da prévia",
             options=_PALETTE_OPTIONS,
-            format_func=lambda value: PALETTES[value]["label"],
+            format_func=lambda value: (
+                "Como está no arquivo" if value == "arquivo"
+                else PALETTES[value]["label"]
+            ),
             key="palette_choice",
             on_change=_sync_palette_accent,
-            help="Muda só a cor da prévia, na hora — não mexe no lugar dos quadros nem no desenho do fundo. Para gravar, use a aba Escolher a cara.",
+            help="Começa como está no arquivo. Muda só a cor da prévia, na hora — não mexe no lugar dos quadros nem no desenho do fundo. Para gravar, use a aba Escolher a cara.",
         )
+    _preview_palette = (
+        page.get("palette") or {} if palette_choice == "arquivo"
+        else PALETTES[palette_choice]
+    )
     _swatches = "".join(
         f'<span style="background:{color}"></span>'
-        for color in PALETTES[palette_choice]["colors"]
+        for color in _preview_palette.get("colors", [])
     )
     st.markdown(
         f'<div class="studio-swatches">{_swatches}</div>',
@@ -1989,8 +2026,20 @@ with tab_layout:
     if action_error:
         _show_problem("Não deu para concluir", action_error, "Confira a página e tente de novo. Nada foi gravado.")
 
-    palette = dict(PALETTES[palette_choice])
+    palette = dict(_preview_palette)
     palette["accent"] = accent_color
+    # "Como está no arquivo": a formatação lida do projeto manda.
+    # Paleta escolhida de propósito: ela pinta a prévia, então as
+    # cores gravadas saem da frente (tamanho/fonte/forma ficam).
+    _color_keys = {
+        "background", "border", "title_color", "series_colors",
+        "slice_border_color", "legend_color", "labels_color",
+        "axis_color", "cat_axis_color", "grid_color", "value_color",
+        "card_label_color", "accent_color", "filter_label_color",
+        "filter_value_color", "filter_box_background",
+        "filter_box_border", "filter_pill_background",
+        "filter_pill_color", "filter_arrow_color",
+    }
     canvas_objects = [
         {
             "id": visual["id"],
@@ -1998,7 +2047,15 @@ with tab_layout:
             "type": visual["type"],
             "kind": visual["category"],
             "position": visual["position"],
-            "format": visual.get("format") or {},
+            "format": (
+                visual.get("format") or {}
+                if palette_choice == "arquivo"
+                else {
+                    key: value
+                    for key, value in (visual.get("format") or {}).items()
+                    if key not in _color_keys
+                }
+            ),
         }
         for visual in visuals
         # Grupo aparece e arrasta como um só; filho tem posição
@@ -2012,6 +2069,7 @@ with tab_layout:
         objects=canvas_objects,
         palette=palette,
         pattern=pattern_choice,
+        page_background=page.get("background_detail") or {},
         key=canvas_key,
         on_editor_state_change=lambda: _sync_inspector(
             canvas_key,
@@ -2304,18 +2362,24 @@ with tab_conceitos:
                     _show_success(message)
                 st.rerun()
 
+        _sem_escolha = palette_choice == "arquivo" or pattern_choice == "arquivo"
+        if _sem_escolha:
+            st.caption(
+                "Para gravar, escolha antes um fundo e uma cor na aba "
+                "Arrumar a página. Como está no arquivo já está gravado."
+            )
         _gravar_cols = st.columns(2)
         with _gravar_cols[0]:
             if st.button(
                 "Gravar só o fundo",
-                disabled=not report_title.strip(),
+                disabled=_sem_escolha or not report_title.strip(),
                 help="Grava só o fundo escolhido. Não mexe no lugar, no tamanho nem na cor dos quadros.",
             ):
                 _gravar(somente_fundo=True)
         with _gravar_cols[1]:
             if st.button(
                 "Gravar fundo e cores",
-                disabled=not report_title.strip(),
+                disabled=_sem_escolha or not report_title.strip(),
                 help="Grava fundo e cores escolhidos por você. Não mexe no lugar dos quadros.",
             ):
                 _gravar(somente_fundo=False)
@@ -3642,8 +3706,10 @@ with tab_interacoes:
                     "Tempo contando (segundos)", min_value=0.6, max_value=2.5, value=1.2,
                     step=0.1, key="dax_duration",
                 )
-            _dax_palette = PALETTES.get(
-                st.session_state.get("palette_choice", ""), {}
+            _dax_palette = (
+                page.get("palette") or {}
+                if st.session_state.get("palette_choice") == "arquivo"
+                else PALETTES.get(st.session_state.get("palette_choice", ""), {})
             )
             _dax_default_color = (
                 _dax_palette.get("card_foreground")
