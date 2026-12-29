@@ -688,6 +688,24 @@ def _image_data_uri(
     return f"data:{mime};base64,{encoded}", safe_name
 
 
+CARD_TYPES = {"cardVisual", "card", "multiRowCard", "kpi", "gauge"}
+
+
+def _card_value_size(width: float, height: float) -> int:
+    """Tamanho (pt) do número que CABE no cartão, sem truncar.
+
+    O Power BI não encolhe o número sozinho: fonte fixa de 32pt num
+    cartão de ~220x88 empilha título + barrinha + rótulo + valor,
+    corta o rótulo no topo e trunca o valor com reticências. A
+    prévia encolhia e saía bonitinha; o BI, não. A conta reserva o
+    rótulo de cima e o respiro, e mede a largura de um valor com
+    unidade ("890,00 Mil", 10 caracteres) em Segoe negrito.
+    """
+    by_height = (height - 36) / (1.333 * 1.12)
+    by_width = (width - 40) / (10 * 0.52 * 1.333)
+    return max(12, min(32, int(min(by_height, by_width))))
+
+
 def _visual_format(
     document: dict[str, Any], report_dir: Path | None = None
 ) -> dict[str, Any]:
@@ -777,16 +795,40 @@ def _visual_format(
     # "value"/"label" existem no cartão e no filtro com sentidos
     # diferentes: quem decide é o tipo do visual.
     visual_type = str(visual.get("visualType") or "").casefold()
-    value = first(objects, "value")
-    label = first(objects, "label")
-    if "card" in visual_type:
-        take("value_color", value, "fontColor")
+
+    def merged(card: str) -> dict[str, Any]:
+        # Cartão novo guarda duas entradas: a primeira liga/desliga
+        # e a segunda (selector id "default") carrega fonte/cor.
+        # Ler só a primeira fazia a prévia ignorar a fonte gravada.
+        combined: dict[str, Any] = {}
+        for props in _card_props(objects, card):
+            combined.update(props)
+        return combined
+
+    value = merged("value")
+    label = merged("label")
+    if "card" in visual_type or visual_type in ("kpi", "gauge"):
+        # Cartão antigo/multiRow/gauge: o número mora em "labels" e
+        # o nome em "categoryLabels" (value/label são do cartão
+        # novo e o BI ignora neles). KPI: número em "indicator".
+        legacy_value = merged("labels") or merged("indicator")
+        if legacy_value and not value:
+            value = legacy_value
+        legacy_label = merged("categoryLabels")
+        if legacy_label and not label:
+            label = legacy_label
+        take("value_color", value, "fontColor", "color")
         take("value_size", value, "fontSize")
         take("value_font", value, "fontFamily")
-        take("card_label_color", label, "fontColor")
+        take("card_label_color", label, "fontColor", "color")
         take("card_label_size", label, "fontSize")
         take("card_label_font", label, "fontFamily")
         take("card_label_show", label, "show")
+        accent = merged("accentBar")
+        take("accent_show", accent, "show")
+        take("accent_color", accent, "color")
+        take("accent_position", accent, "position")
+        take("accent_width", accent, "width")
     if "slicer" in visual_type:
         # listSlicer usa label/search, slicer antigo usa header/items.
         filter_label = first(objects, "header") or label
@@ -1779,49 +1821,147 @@ def _element_styles(palette: dict[str, Any], accent_color: str) -> dict[str, Any
             {"show": True, "lineColor": _solid(border_color), "weight": 1}
         ],
     }
+    # Cartão: UM rótulo só (o título do quadro, 10pt) e o número
+    # embaixo, como a prévia desenha. Antes empilhava título 13pt +
+    # barrinha no topo + rótulo + divisor + valor 32pt fixo: num
+    # cartão baixo o BI cortava o rótulo e truncava o número, e a
+    # prévia (que encolhia) prometia outra coisa. Barrinha vai na
+    # esquerda, sem empurrar o conteúdo para baixo; divisor sai.
+    # O tamanho do número gravado em cada quadro é calculado pelo
+    # tamanho dele em _apply_element_objects; aqui vai o teto.
+    card_title = [
+        {
+            "show": True,
+            "fontColor": _solid(muted),
+            "fontSize": 10,
+            "fontFamily": "Segoe UI Semibold",
+            "alignment": "left",
+            "titleWrap": False,
+        }
+    ]
+    # Cartão NOVO (cardVisual): value/label/accentBar/outline têm
+    # duas entradas — a primeira liga/desliga, a segunda
+    # ($id "default") carrega fonte/cor. Uma entrada só fazia o BI
+    # ignorar a fonte e manter a antiga (serifada, enorme).
     card = {
         **container,
+        "title": card_title,
         "value": [
+            {"show": True},
             {
-                "show": True,
-                "fontSize": 32,
+                "$id": "default",
+                "fontSize": 28,
+                "fontFamily": number_font,
+                "fontColor": _solid(fg),
+                "bold": True,
+                "horizontalAlignment": "left",
+                "textWrap": False,
+                "labelDisplayUnits": 0,
+                "labelPrecision": 2,
+            },
+        ],
+        "label": [
+            {"show": True},
+            {
+                "$id": "default",
+                "fontSize": 10,
+                "fontFamily": "Segoe UI Semibold",
+                "fontColor": _solid(muted),
+                "position": "aboveValue",
+                "textWrap": False,
+            },
+        ],
+        "accentBar": [
+            {"show": True},
+            {
+                "$id": "default",
+                "color": _solid(accent_color),
+                "position": "Left",
+                "width": 4,
+            },
+        ],
+        "divider": [
+            {"show": False},
+            {
+                "$id": "default",
+                "color": _solid(accent_color),
+                "width": 1,
+            },
+        ],
+        "outline": [
+            {"show": True},
+            {
+                "$id": "default",
+                "lineColor": _solid(border_color),
+                "weight": 1,
+            },
+        ],
+    }
+    # Cartão ANTIGO e multiRow: o número mora em "labels" e o nome
+    # em "categoryLabels". Gravar value/label neles era escrever
+    # onde o BI não lê — o cartão ficava como estava.
+    legacy_labels = [
+        {
+            "color": _solid(fg),
+            "fontSize": 28,
+            "fontFamily": number_font,
+            "bold": True,
+            "labelDisplayUnits": 0,
+            "labelPrecision": 2,
+        }
+    ]
+    legacy_category = [
+        {
+            "show": True,
+            "color": _solid(muted),
+            "fontSize": 10,
+            "fontFamily": "Segoe UI Semibold",
+        }
+    ]
+    card_legacy = {
+        **container,
+        "title": card_title,
+        "labels": legacy_labels,
+        "categoryLabels": legacy_category,
+    }
+    multi_row = {
+        **card_legacy,
+        "cardTitle": [
+            {
+                "color": _solid(muted),
+                "fontSize": 10,
+                "fontFamily": "Segoe UI Semibold",
+            }
+        ],
+        "card": [
+            {
+                "outlineColor": _solid(border_color),
+                "outlineWeight": 1,
+                "barShow": True,
+                "barColor": _solid(accent_color),
+                "barWeight": 4,
+                "cardPadding": 12,
+                "cardBackground": _solid(surface),
+            }
+        ],
+    }
+    kpi = {
+        **container,
+        "title": card_title,
+        "indicator": [
+            {
+                "fontSize": 28,
                 "fontFamily": number_font,
                 "fontColor": _solid(fg),
             }
         ],
-        "label": [
-            {
-                "show": True,
-                "fontSize": 10,
-                "fontFamily": "Segoe UI Semibold",
-                "fontColor": _solid(muted),
-            }
-        ],
-        "accentBar": [
-            {
-                "show": True,
-                "color": _solid(accent_color),
-                "position": "Top",
-                "width": 4,
-            }
-        ],
-        "divider": [
-            {
-                "show": True,
-                "dividerColor": _solid(accent_color),
-                "dividerWidth": 2,
-            }
-        ],
-        "cardCalloutArea": [
-            {
-                "show": True,
-                "backgroundFillColor": _solid(surface),
-                "backgroundTransparency": transparency,
-            }
-        ],
-        "outline": [
-            {"show": True, "lineColor": _solid(border_color), "weight": 1}
-        ],
+        "categoryLabels": legacy_category,
+    }
+    gauge = {
+        **container,
+        "title": card_title,
+        "labels": legacy_labels,
+        "categoryLabels": legacy_category,
     }
     pie = {
         **container,
@@ -1955,10 +2095,10 @@ def _element_styles(palette: dict[str, Any], accent_color: str) -> dict[str, Any
         "ribbonChart": {"*": chart},
         "map": {"*": chart},
         "filledMap": {"*": chart},
-        "card": {"*": card},
-        "multiRowCard": {"*": card},
-        "kpi": {"*": card},
-        "gauge": {"*": card},
+        "card": {"*": card_legacy},
+        "multiRowCard": {"*": multi_row},
+        "kpi": {"*": kpi},
+        "gauge": {"*": gauge},
         "advancedSlicerVisual": {"*": slicer},
         "tableEx": {"*": {**container,
             "values": [{"fontColor": _solid(fg), "fontFamily": "Segoe UI"}],
@@ -2019,7 +2159,7 @@ def build_theme(palette_key: str, accent_color: str) -> dict[str, Any]:
         "minimum": palette["background"],
         "null": muted,
         "textClasses": {
-            "callout": {"fontSize": 36, "fontFace": number_font, "color": fg},
+            "callout": {"fontSize": 28, "fontFace": number_font, "color": fg},
             "title": {"fontSize": 20, "fontFace": title_font, "color": palette["foreground"]},
             "header": {"fontSize": 11, "fontFace": "Segoe UI Semibold", "color": fg},
             "label": {"fontSize": 10, "fontFace": "Segoe UI", "color": muted},
@@ -2136,6 +2276,8 @@ def _apply_element_objects(
     visual_type: str,
     palette: dict[str, Any],
     accent_color: str,
+    position: dict[str, Any] | None = None,
+    has_title: bool = False,
 ) -> int:
     """Grava a formatação de cada elemento em visual.objects.
 
@@ -2152,6 +2294,30 @@ def _apply_element_objects(
     if not isinstance(objects, dict):
         objects = {}
         visual_obj["objects"] = objects
+    if visual_type in CARD_TYPES:
+        # Número dimensionado pelo cartão de verdade: é isto que
+        # faz o BI mostrar o que a prévia mostra, sem truncar.
+        width = float((position or {}).get("width") or 220)
+        height = float((position or {}).get("height") or 96)
+        size = _card_value_size(width, height)
+        for card_name in ("value", "labels", "indicator"):
+            for entry in cards.get(card_name, []):
+                if "fontSize" in entry:
+                    entry["fontSize"] = size
+        # Um rótulo só: com título no quadro, o rótulo interno do
+        # cartão desliga (era a pilha título+rótulo que cortava).
+        # Sem título, o rótulo interno é quem nomeia o número.
+        for card_name in ("label", "categoryLabels"):
+            for entry in cards.get(card_name, []):
+                if "show" in entry:
+                    entry["show"] = not has_title
+        if visual_type != "cardVisual":
+            # Versões antigas gravavam value/label/accentBar/divider/
+            # cardCalloutArea/outline em cartão antigo, onde o BI
+            # não lê. Limpa o que nós mesmos escrevemos errado.
+            for stale in ("value", "label", "accentBar", "divider",
+                          "cardCalloutArea", "outline"):
+                objects.pop(stale, None)
     written = 0
     for card_name, entries in cards.items():
         if card_name in _CONTAINER_CARDS:
@@ -2159,29 +2325,54 @@ def _apply_element_objects(
         # Mescla no que já existe: selector por categoria e
         # propriedades fora do conceito não podem sumir ao aplicar.
         existing = objects.get(card_name)
-        existing = existing if isinstance(existing, list) else []
+        existing = [e for e in existing if isinstance(e, dict)] \
+            if isinstance(existing, list) else []
+        used: set[int] = set()
         converted = []
-        for index, entry in enumerate(entries):
+        for entry in entries:
+            entry = dict(entry)
+            selector_id = entry.pop("$id", None)
             properties = {
                 key: _theme_value_to_literal(value)
                 for key, value in entry.items()
             }
             written += len(properties)
-            base = (
-                dict(existing[index])
-                if index < len(existing) and isinstance(existing[index], dict)
-                else {}
-            )
+            # Casa com a entrada existente do MESMO selector: a
+            # fonte antiga mora na entrada "default" e é ela que
+            # tem que ser vencida, não a primeira da lista.
+            match = None
+            for index, candidate in enumerate(existing):
+                if index in used:
+                    continue
+                candidate_id = (candidate.get("selector") or {}).get("id")
+                if candidate_id == selector_id:
+                    match = index
+                    break
+            base = dict(existing[match]) if match is not None else {}
+            if match is not None:
+                used.add(match)
             merged_props = dict(base.get("properties") or {})
+            if visual_type == "cardVisual" and selector_id is None:
+                # Entrada liga/desliga só liga/desliga: limpa fonte,
+                # posição da barrinha etc. que versões antigas
+                # gravaram nela (barrinha no topo vinha daí).
+                merged_props = {
+                    key: value for key, value in merged_props.items()
+                    if key == "show"
+                }
             merged_props.update(properties)
             base["properties"] = merged_props
+            if selector_id is not None:
+                base["selector"] = {"id": selector_id}
             converted.append(base)
         # Entradas além das do conceito (ex.: cor por categoria)
         # ficam como estavam.
-        converted.extend(existing[len(entries):])
+        converted.extend(
+            entry for index, entry in enumerate(existing)
+            if index not in used
+        )
         objects[card_name] = converted
     return written
-
 
 def _apply_visual_formatting(
     pages: list[dict[str, Any]],
@@ -2264,7 +2455,21 @@ def _apply_visual_formatting(
                 and isinstance(existing[0], dict)
                 and bool((existing[0].get("properties") or {}).get("text"))
             )
-            if has_title:
+            is_card = str(visual.get("type", "")) in CARD_TYPES
+            if has_title and is_card:
+                # No cartão o título É o rótulo da prévia: pequeno,
+                # sem serifa herdada, inteiro numa linha, ligado.
+                _merge_card("title", {
+                    "show": _literal("true"),
+                    "fontColor": _literal_color(
+                        palette.get("card_muted", palette["muted"])
+                    ),
+                    "fontSize": _literal("10D"),
+                    "fontFamily": _literal("'Segoe UI Semibold'"),
+                    "alignment": _literal("'left'"),
+                    "titleWrap": _literal("false"),
+                })
+            elif has_title:
                 _merge_card("title", {
                     "fontColor": _literal_color(title_color),
                     "fontSize": _literal("13D"),
@@ -2273,9 +2478,14 @@ def _apply_visual_formatting(
                     ),
                 })
             # Todos os elementos do tipo (filtro, cartão, pizza,
-            # barras/colunas) gravados no próprio quadro.
+            # barras/colunas) gravados no próprio quadro. Posição
+            # lida do arquivo: organizar pode ter acabado de mudar
+            # o tamanho, e o número do cartão depende dele.
             _apply_element_objects(
-                visual_obj, str(visual.get("type", "")), palette, accent_color
+                visual_obj, str(visual.get("type", "")), palette,
+                accent_color,
+                position=data.get("position") or visual.get("position"),
+                has_title=has_title,
             )
             visual["path"].write_text(
                 json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"

@@ -67,12 +67,21 @@ _CSS = """
   font-weight: 600; -webkit-line-clamp: 1; line-height: 1.15;
   color: var(--filter-label-color, var(--title, inherit));
 }
+.canvas-object.card { padding-left: 1.05cqw; }
 .canvas-object.card .canvas-object-label {
   display: flex; align-items: center; gap: .34cqw;
-  font-size: var(--card-label-size, 0.78cqw); font-weight: 500; opacity: .88;
+  font-size: var(--card-label-size, 0.69cqw); font-weight: 600;
+  line-height: 1.25; flex: none;
   color: var(--card-label-color, var(--title, inherit)); -webkit-line-clamp: 1;
 }
-.canvas-card-icon { flex: none; font-size: .66cqw; line-height: 1; opacity: .85; }
+/* Barrinha de destaque na esquerda, como gravada no BI: não
+   empurra rótulo nem número para baixo. */
+.canvas-card-accent {
+  position: absolute; left: 0; top: 12%; bottom: 12%;
+  width: var(--accent-width, 0.21cqw); border-radius: 0 .2cqw .2cqw 0;
+  background: var(--accent-color, var(--destaque, var(--c1)));
+  pointer-events: none;
+}
 .canvas-card-name {
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
@@ -81,7 +90,7 @@ _CSS = """
   pointer-events: none; display: flex; flex-direction: column;
 }
 .canvas-object.card .canvas-object-preview {
-  margin-top: 0; justify-content: center; padding-bottom: .34cqw;
+  margin-top: .1cqw; justify-content: flex-start; padding-bottom: 0;
 }
 /* Filtro como o BI desenha: rótulo em cima, caixa de seleção
    ocupando o resto da altura, inteira dentro do quadro. */
@@ -329,7 +338,6 @@ export default function (component) {
     if (/filia|planta|unidade/.test(name)) return "Planta Araraquara"
     return "Selecionado"
   }
-  const cardIcons = ["▣", "◆", "●", "▲", "⬢", "■", "◈", "⬟", "✦"]
   const kindOf = (item) => {
     const type = String(item.type || "")
     if (item.kind === "filter" || /slicer/i.test(type)) return "filter"
@@ -691,18 +699,33 @@ export default function (component) {
     const titleFont = fmt.title_font || palette.title_font || ""
     node.style.setProperty("--title-weight",
       /bold/i.test(titleFont) && !/semibold/i.test(titleFont) ? "700" : "600")
-    node.style.setProperty("--card-label-size", ptCqw(fmt.card_label_size, 11))
-    if (fmt.card_label_color) node.style.setProperty("--card-label-color", fmt.card_label_color)
-    // Valor do cartão: tamanho gravado, mas encolhendo para caber no
-    // quadro (é o que o Power BI faz) em vez de cortar com reticências.
+    // Rótulo do cartão é o título do quadro (10pt gravado); sem
+    // título, é o rótulo interno. Um só, inteiro, sem corte.
+    const cardLabelPt = Number(fmt.title_size) > 0
+      ? Number(fmt.title_size)
+      : (Number(fmt.card_label_size) > 0 ? Number(fmt.card_label_size) : 10)
+    node.style.setProperty("--card-label-size",
+      `${(Math.min(cardLabelPt, 11) * 133.33 / pageWidth).toFixed(3)}cqw`)
+    const cardLabelColor = fmt.card_label_color || palette.card_muted
+    if (cardLabelColor) node.style.setProperty("--card-label-color", cardLabelColor)
+    if (fmt.accent_color) node.style.setProperty("--accent-color", fmt.accent_color)
+    if (Number(fmt.accent_width) > 0) {
+      node.style.setProperty("--accent-width",
+        `${(Number(fmt.accent_width) * 100 / pageWidth).toFixed(3)}cqw`)
+    }
+    // Valor do cartão: MESMA conta que grava no arquivo
+    // (_card_value_size). O BI não encolhe sozinho — quem encolhe
+    // é a formatação gravada, e a prévia mostra esse tamanho.
     const widthCqw = position.width / pageWidth * 100
     const heightCqw = position.height / pageWidth * 100
-    const valueCqw = Math.min(
-      (Number(fmt.value_size) > 0 ? Number(fmt.value_size) : 28) * 133.33 / pageWidth,
-      widthCqw * 0.155,
-      heightCqw * 0.36,
-    )
-    node.style.setProperty("--value-size", `${valueCqw.toFixed(3)}cqw`)
+    const fittedPt = clamp(Math.min(
+      (position.height - 36) / (1.333 * 1.12),
+      (position.width - 40) / (10 * 0.52 * 1.333),
+    ), 12, 32)
+    const valuePt = Math.min(
+      Number(fmt.value_size) > 0 ? Number(fmt.value_size) : 28, fittedPt)
+    node.style.setProperty("--value-size",
+      `${(valuePt * 133.33 / pageWidth).toFixed(3)}cqw`)
     if (fmt.value_color) node.style.setProperty("--value-color", fmt.value_color)
     // Rótulo e valor encolhem com a altura do filtro para a caixa
     // caber inteira, como o BI faz, em vez de cortar embaixo.
@@ -753,16 +776,26 @@ export default function (component) {
     if (fmt.grid_color) node.style.setProperty("--grid-color", fmt.grid_color)
     const labelNode = node.querySelector(".canvas-object-label")
     if (labelNode) {
-      const stack = fontStack(titleFont)
+      const kind = kindOf(item)
+      // Cartão: rótulo em Segoe, como gravado (sem serifa herdada
+      // do título de gráfico).
+      const stack = kind === "card"
+        ? fontStack("Segoe UI Semibold") : fontStack(titleFont)
       if (stack) labelNode.style.fontFamily = stack
       if (fmt.title_align) labelNode.style.textAlign = String(fmt.title_align).toLowerCase()
-      const kind = kindOf(item)
       labelNode.hidden = kind === "textbox" || kind === "button" || kind === "shape" || kind === "image" ||
-        fmt.title_show === false ||
-        (kind === "card" && fmt.card_label_show === false)
+        (kind === "card"
+          ? (fmt.title_show === false && fmt.card_label_show === false)
+          : fmt.title_show === false)
     }
     const valueNode = node.querySelector(".canvas-card-value")
-    if (valueNode && fmt.value_font) valueNode.style.fontFamily = fontStack(fmt.value_font)
+    if (valueNode) {
+      valueNode.style.fontFamily =
+        fontStack(fmt.value_font || palette.number_font || "Segoe UI Bold")
+      valueNode.style.fontWeight = "700"
+    }
+    const accentNode = node.querySelector(".canvas-card-accent")
+    if (accentNode) accentNode.hidden = fmt.accent_show === false
     // Cartão/filtro baixo não é "objeto pequeno": só encolhe de verdade
     // quem é estreito e baixo ao mesmo tempo.
     node.classList.toggle("tiny", position.height < 90 && position.width < 200)
@@ -787,16 +820,10 @@ export default function (component) {
     const label = document.createElement("span")
     label.className = "canvas-object-label"
     if (kind === "card") {
-      const icon = document.createElement("span")
-      icon.className = "canvas-card-icon"
-      icon.textContent = cardIcons[(kindIndex.get(item.id) || 0) % cardIcons.length]
-      const own = fmtOf(item).series_colors
-      icon.style.color = (Array.isArray(own) && own[0]) ||
-        seriesColors[(kindIndex.get(item.id) || 0) % seriesColors.length]
       const name = document.createElement("span")
       name.className = "canvas-card-name"
       name.textContent = item.label
-      label.append(icon, name)
+      label.append(name)
     } else {
       label.textContent = item.label
     }
@@ -808,6 +835,11 @@ export default function (component) {
     const handle = document.createElement("span")
     handle.className = "canvas-resize-handle"
     handle.setAttribute("aria-hidden", "true")
+    if (kind === "card") {
+      const accent = document.createElement("span")
+      accent.className = "canvas-card-accent"
+      node.append(accent)
+    }
     node.append(label, badge, previewFor(item), handle)
     nodes.set(item.id, node)
     stage.append(node)

@@ -953,17 +953,17 @@ def _mini_viz_html(concept: dict[str, Any], visual: dict[str, Any], index: int) 
             f'margin-top:.35rem">{chips}</div>'
         )
     if "card" in vtype.lower() or visual.get("category") == "card":
-        values = ("R$ 4,82 mi", "1.284", "92,4%", "R$ 312 mil")
+        # Igual ao gravado: um rótulo só (o do bloco), número
+        # dimensionado para caber e barrinha na esquerda. Nada de
+        # segundo rótulo nem faixa embaixo que o BI não desenha.
+        values = ("42,10 Mi", "4,35 Mi", "78,40 Mil", "6,80 Mil")
         return (
-            f'<div style="color:{concept["card_foreground"]};'
+            f'<div style="border-left:4px solid {accent};padding-left:.55rem;'
+            f'margin-top:.3rem;color:{concept["card_foreground"]};'
             f'font-family:{_font_stack(concept.get("number_font", "Segoe UI Bold"))};'
-            f'font-size:clamp(.95rem,2vw,1.65rem);font-weight:700;margin-top:.3rem">'
+            f'font-size:clamp(.95rem,1.7vw,1.45rem);font-weight:700;'
+            f'white-space:nowrap;overflow:hidden">'
             f'{values[index % len(values)]}</div>'
-            f'<div style="color:{concept["card_muted"]};font-size:.62rem;'
-            f'font-weight:700;letter-spacing:.18em;margin-top:.15rem">'
-            f'VALOR DO PERÍODO</div>'
-            f'<div style="width:64px;height:5px;border-radius:999px;'
-            f'background:{accent};margin-top:.4rem"></div>'
         )
     if "pie" in vtype.lower() or "donut" in vtype.lower():
         stops = ", ".join(
