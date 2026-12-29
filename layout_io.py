@@ -177,13 +177,6 @@ def _validated_position(
         ):
             raise ValueError(f"O campo {field} do visual {visual_id} é inválido.")
         values[field] = value
-    if (
-        values["x"] < 0
-        or values["y"] < 0
-        or values["width"] <= 0
-        or values["height"] <= 0
-        or values["x"] + values["width"] > page_width
-        or values["y"] + values["height"] > page_height
-    ):
-        raise ValueError(f"O visual {visual_id} precisa ficar dentro dos limites da página.")
+    if values["width"] <= 0 or values["height"] <= 0:
+        raise ValueError(f"O visual {visual_id} precisa de largura e altura positivas.")
     return values

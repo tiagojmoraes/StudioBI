@@ -52,6 +52,13 @@ KNOWN_TYPES = {
     "tableEx", "pivotTable", "map", "filledMap", "gauge", "funnel",
     "textbox", "image", "shape", "basicShape", "actionButton",
     "pageNavigator", "bookmarkNavigator", "visualGroup",
+    "advancedSlicerVisual", "kpi", "waterfallChart", "treemap",
+    "scatterChart", "comboChart", "lineStackedColumnComboChart",
+    "lineClusteredColumnComboChart", "hundredPercentStackedBarChart",
+    "hundredPercentStackedColumnChart", "stackedBarChart",
+    "stackedColumnChart", "ribbonChart", "decompositionTreeVisual",
+    "keyDriversVisual", "qnaVisual", "scriptVisual", "pythonVisual",
+    "azureMap", "shapeMap", "esriVisual",
 }
 
 # Componentes que dá para criar clicando numa lista, gravando só
@@ -114,7 +121,7 @@ def _unliteral(value: Any) -> Any:
             raw = expr["Literal"].get("Value")
             if isinstance(raw, str):
                 if len(raw) >= 2 and raw[0] == "'" and raw[-1] == "'":
-                    return raw[1:-1]
+                    return raw[1:-1].replace("''", "'")
                 if raw in ("true", "false"):
                     return raw == "true"
                 if re.fullmatch(r"-?\d+(\.\d+)?D", raw):
@@ -259,7 +266,7 @@ def _page_order(report_dir: Path) -> tuple[list[str], str | None, dict[str, Any]
         data = _read_json(pages_file)
     except (OSError, ValueError):
         return [], None, {}
-    order = [name for name in data.get("pageOrder") or [] if isinstance(name, str)]
+    order = list(dict.fromkeys(name for name in data.get("pageOrder") or [] if isinstance(name, str)))
     active = data.get("activePageName")
     return order, active if isinstance(active, str) else None, data
 
@@ -356,6 +363,15 @@ def inventory(report_dir: Path) -> dict[str, Any]:
                 })
                 continue
             visual = document.get("visual") or {}
+            if not isinstance(visual, dict):
+                objects.append({
+                    "id": visual_folder.name, "folder": visual_folder.name,
+                    "type": "visualJsonIlegivel", "label": visual_folder.name,
+                    "known": False,
+                    "diagnostic": "visual.json com forma inesperada.",
+                    "document": None,
+                })
+                continue
             group = document.get("visualGroup")
             visual_type = (
                 "visualGroup"
@@ -387,6 +403,14 @@ def inventory(report_dir: Path) -> dict[str, Any]:
                 "title_color": _unliteral(
                     _props(container, "title").get("fontColor")
                 ),
+                "title_show": _unliteral(_props(container, "title").get("show")),
+                "background_show": _unliteral(
+                    _props(container, "background").get("show")
+                ),
+                "border_show": _unliteral(_props(container, "border").get("show")),
+                "fill": _unliteral(
+                    _props(visual.get("objects") or {}, "fill").get("fillColor")
+                ),
                 "document": document,
             })
         total_objects += len(objects)
@@ -399,6 +423,9 @@ def inventory(report_dir: Path) -> dict[str, Any]:
             "height": page_doc.get("height"),
             "display_option": page_doc.get("displayOption"),
             "visibility": page_doc.get("visibility"),
+            "background": _unliteral(
+                _props(page_doc.get("objects") or {}, "background").get("color")
+            ),
             "objects": objects,
             "document": page_doc or None,
             "diagnostics": page_diag,
@@ -562,13 +589,20 @@ def _load_resources(
             item["diagnostic"] = "Recurso sem entrada em report.json."
         resources.append(item)
         if path.suffix.casefold() == ".json" and (
-            (entry or {}).get("type") in ("CustomTheme", "BaseTheme")
-        ):
+            (entry or {}).get("type") == "CustomTheme"
+        ) and not _is_base_theme_path(package_path):
             try:
                 document = _read_json(path)
             except (OSError, ValueError):
                 document = None
-            if document is not None and theme is None:
+            custom_name = (
+                ((report.get("themeCollection") or {}).get("customTheme") or {})
+                .get("name")
+            )
+            is_active = custom_name in (
+                path.name, path.stem, (entry or {}).get("name")
+            )
+            if document is not None and (theme is None or is_active):
                 theme = {
                     "name": path.name,
                     "path": item["path"],
@@ -750,9 +784,9 @@ def _safe_resource_path(report_dir: Path, raw_path: Any) -> tuple[Path, str]:
     pure = PurePosixPath(raw_path.replace("\\", "/"))
     if pure.is_absolute() or ".." in pure.parts or not pure.parts:
         raise ValueError(f"Caminho de recurso inválido: {raw_path!r}")
-    if pure.parts[0] != "StaticResources" or len(pure.parts) < 3:
+    if pure.parts[0] != "StaticResources" or len(pure.parts) < 2:
         raise ValueError(
-            "Recurso fora de StaticResources/<pacote>/<arquivo>: "
+            "Recurso fora de StaticResources/: "
             f"{raw_path!r}"
         )
     return report_dir.joinpath(*pure.parts), pure.as_posix()
@@ -790,7 +824,9 @@ def _restore_resources(
         target, relative = _safe_resource_path(report_dir, resource["path"])
         content: bytes | None = None
         encoded = resource.get("content_base64")
-        if isinstance(encoded, str) and encoded:
+        if encoded == "" and resource.get("size") == 0:
+            content = b""
+        elif isinstance(encoded, str) and encoded:
             try:
                 content = base64.b64decode(encoded, validate=True)
             except (binascii.Error, ValueError) as error:
@@ -849,10 +885,12 @@ def _restore_resources(
             f"Recurso recriado do JSON (base64): {relative} "
             f"({len(content)} bytes)."
         )
+        if resource.get("registered") is False:
+            continue
         parts = PurePosixPath(relative).parts
-        package_name = str(resource.get("package") or parts[1])
+        package_name = str(resource.get("package") or (parts[1] if len(parts) > 2 else "RegisteredResources"))
         package_path = str(
-            resource.get("package_path") or "/".join(parts[2:])
+            resource.get("package_path") or ("/".join(parts[2:]) if len(parts) > 2 else parts[-1])
         )
         package = next(
             (entry for entry in packages
@@ -916,6 +954,28 @@ def apply_complete_document(
     if not isinstance(incoming_pages, list) or not incoming_pages:
         raise ValueError("A exportação completa precisa conter as páginas.")
 
+    # Valida IDs e duplicados de tudo antes de gravar qualquer
+    # coisa: falhar na 2ª página não pode deixar a 1ª reescrita.
+    _seen_pages: set[str] = set()
+    for _page in incoming_pages:
+        if not isinstance(_page, dict):
+            raise ValueError("Página inválida na exportação completa.")
+        _pid = _safe_name(_page.get("id"), "página")
+        if _pid in _seen_pages:
+            raise ValueError(f"Página duplicada na exportação: {_pid}")
+        _seen_pages.add(_pid)
+        _seen_objs: set[str] = set()
+        for _obj in _page.get("objects") or []:
+            if not isinstance(_obj, dict) or not isinstance(_obj.get("document"), dict):
+                continue
+            _oid = _safe_name(_obj.get("id"), "objeto")
+            if _oid in _seen_objs:
+                raise ValueError(f"Objeto duplicado na exportação: {_oid}")
+            _seen_objs.add(_oid)
+    for _bm in document.get("bookmarks") or []:
+        if isinstance(_bm, dict) and isinstance(_bm.get("document"), dict):
+            _safe_name(_bm.get("id"), "bookmark")
+
     # Recursos: valida o base64 de todos antes de gravar
     # página/objeto, recria os arquivos e prepara o report.json.
     written["resources"], _report_document = _restore_resources(
@@ -951,15 +1011,16 @@ def apply_complete_document(
         for obj in page.get("objects") or []:
             if not isinstance(obj, dict):
                 continue
-            obj_id = _safe_name(obj.get("id"), "objeto")
             doc = obj.get("document")
             if not isinstance(doc, dict):
                 notes.append(
-                    f"Objeto {obj_id} sem document: mantido só no inventário, "
-                    "não gravado (era diagnóstico, ex.: pasta sem visual.json)."
+                    f"Objeto {obj.get('id')} sem document: mantido só no "
+                    "inventário, não gravado (era diagnóstico)."
                 )
-                keep.add(obj_id)
+                if isinstance(obj.get("id"), str):
+                    keep.add(obj["id"])
                 continue
+            obj_id = _safe_name(obj.get("id"), "objeto")
             doc = copy.deepcopy(doc)
             doc["name"] = obj_id
             # Posição editada fora do document também vale.
@@ -979,6 +1040,48 @@ def apply_complete_document(
                     doc["parentGroupName"] = obj["parent_group"]
                 else:
                     doc.pop("parentGroupName", None)
+            # Campo legível editado no JSON (diferente do que o
+            # document diz) também vale.
+            _derived_name = visual_name(doc, obj_id)
+            if obj.get("name") and obj["name"] != _derived_name:
+                _apply_visible_name(doc, str(obj["name"]))
+            elif obj.get("title") and obj["title"] != visual_title(doc):
+                _apply_visible_name(doc, str(obj["title"]))
+            if obj.get("text") and obj["text"] != visual_text(doc):
+                _vtype = str((doc.get("visual") or {}).get("visualType") or "")
+                if _vtype in ("textbox", "actionButton", "basicShape", "shape"):
+                    _apply_visible_name(doc, str(obj["text"]))
+            _visual = doc.get("visual") if isinstance(doc.get("visual"), dict) else None
+            if _visual is not None:
+                _container = _visual.setdefault("visualContainerObjects", {})
+                for _field, _card, _prop in (
+                    ("background", "background", "color"),
+                    ("border", "border", "color"),
+                    ("title_color", "title", "fontColor"),
+                ):
+                    _current = _unliteral(_props(_container, _card).get(_prop))
+                    if obj.get(_field) and obj[_field] != _current:
+                        _set_props(_container, _card, {
+                            _prop: _literal_color(str(obj[_field])),
+                        })
+                _action = obj.get("action")
+                if isinstance(_action, dict) and _action.get("type"):
+                    _cur_action = visual_action(doc) or {}
+                    if _action.get("type") != _cur_action.get("type") or any(
+                        _action.get(k) != _cur_action.get(k)
+                        for k in ("bookmark", "navigationSection", "webUrl",
+                                  "drillthroughSection")
+                        if _action.get(k) is not None
+                    ):
+                        _props_action = {
+                            "show": _literal("true"),
+                            "type": _literal_text(str(_action["type"])),
+                        }
+                        for _k in ("bookmark", "navigationSection", "webUrl",
+                                   "drillthroughSection"):
+                            if _action.get(_k):
+                                _props_action[_k] = _literal_text(str(_action[_k]))
+                        _container["visualLink"] = [{"properties": _props_action}]
             _write_json(visuals_dir / obj_id / "visual.json", doc)
             keep.add(obj_id)
             written["objects"] += 1
@@ -1007,7 +1110,7 @@ def apply_complete_document(
 
     bookmarks = document.get("bookmarks") or []
     bookmarks_dir = definition / "bookmarks"
-    if bookmarks or document.get("bookmarks_meta"):
+    if True:  # sincroniza mesmo com lista vazia (remover todos)
         bookmarks_dir.mkdir(parents=True, exist_ok=True)
         keep_bm: set[str] = set()
         for bookmark in bookmarks:
@@ -1034,8 +1137,29 @@ def apply_complete_document(
             "$schema",
             "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/bookmarksMetadata/1.0.0/schema.json",
         )
-        if not meta.get("items"):
-            meta["items"] = [{"name": bm} for bm in sorted(keep_bm)]
+        def _prune(items):
+            kept = []
+            for item in items or []:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("children"):
+                    item = {**item, "children": _prune(item["children"])}
+                    if item["children"] or item.get("name") in keep_bm:
+                        kept.append(item)
+                elif item.get("name") in keep_bm:
+                    kept.append(item)
+            return kept
+        meta["items"] = _prune(meta.get("items"))
+        def _listed(items):
+            names = set()
+            for item in items or []:
+                if isinstance(item, dict):
+                    if item.get("name"):
+                        names.add(item["name"])
+                    names |= _listed(item.get("children"))
+            return names
+        for bm in sorted(keep_bm - _listed(meta["items"])):
+            meta["items"].append({"name": bm})
         _write_json(bookmarks_dir / "bookmarks.json", meta)
 
     # Tema: grava o documento do tema no recurso registrado dele
@@ -1043,7 +1167,9 @@ def apply_complete_document(
     # documento do tema feita no JSON).
     theme = document.get("theme")
     if isinstance(theme, dict) and isinstance(theme.get("document"), dict):
-        if theme.get("path"):
+        if theme.get("path") and _is_base_theme_path(theme["path"]):
+            notes.append("Tema base não é gravado por cima: arquivo fica no Desktop.")
+        elif theme.get("path"):
             theme_path, theme_relative = _safe_resource_path(
                 report_dir, theme["path"]
             )
@@ -1071,10 +1197,24 @@ def parse_complete_document(content: bytes) -> dict[str, Any]:
 # ---------------------------------------------------------------- edição
 
 def _visual_path(report_dir: Path, page_id: str, object_id: str) -> Path:
-    return (
+    visuals = (
         report_dir / "definition" / "pages" / _safe_name(page_id, "página")
-        / "visuals" / _safe_name(object_id, "objeto") / "visual.json"
+        / "visuals"
     )
+    direct = visuals / _safe_name(object_id, "objeto") / "visual.json"
+    if direct.is_file() or not visuals.is_dir():
+        return direct
+    # name interno pode diferir do nome da pasta: procura pelo name.
+    for folder in sorted(visuals.iterdir()):
+        candidate = folder / "visual.json"
+        if not candidate.is_file():
+            continue
+        try:
+            if _read_json(candidate).get("name") == object_id:
+                return candidate
+        except (OSError, ValueError):
+            continue
+    return direct
 
 
 def rename_entries(report_dir: Path) -> list[dict[str, Any]]:
@@ -1180,9 +1320,12 @@ def _apply_visible_name(document: dict[str, Any], new_name: str) -> None:
             }]
         })
         return
-    if visual_type in ("actionButton", "basicShape", "shape"):
+    if visual_type in ("actionButton", "basicShape", "shape",
+                       "pageNavigator", "bookmarkNavigator"):
+        # Renomear não liga texto que estava desligado.
+        current_show = _unliteral(_props(objects, "text").get("show"))
         _set_props(objects, "text", {
-            "show": _literal("true"),
+            "show": _literal("false" if current_show is False else "true"),
             "text": _literal_text(new_name),
         })
         return
@@ -1303,6 +1446,34 @@ def edit_object(
         raise FileNotFoundError(f"Objeto não encontrado: {object_id}")
     document = _read_json(path)
     visual = document.setdefault("visual", {}) if "visualGroup" not in document else None
+    for field in ("x", "y", "z", "width", "height", "tabOrder"):
+        value = changes.get(field)
+        if value is not None and (
+            isinstance(value, bool) or not isinstance(value, (int, float))
+        ):
+            raise ValueError(f"Campo {field} precisa ser número.")
+    if (changes.get("width") or 1) <= 0 or (changes.get("height") or 1) <= 0:
+        raise ValueError("Largura e altura precisam ser positivas.")
+    if changes.get("parent_group"):
+        if changes["parent_group"] == object_id:
+            raise ValueError("Uma peça não pode ficar dentro dela mesma.")
+        data = inventory(report_dir)
+        page = next((pg for pg in data["pages"] if pg["id"] == page_id), None)
+        group_ids = {
+            obj["id"] for obj in (page or {}).get("objects", [])
+            if obj["type"] == "visualGroup"
+        }
+        if changes["parent_group"] not in group_ids:
+            raise ValueError("Esse grupo não existe nesta página.")
+    if isinstance(document.get("visualGroup"), dict) and any(
+        changes.get(field)
+        for field in ("background", "border", "title", "title_color",
+                      "text", "fill", "action_type")
+    ):
+        raise ValueError(
+            "Grupo não tem fundo/título/texto próprio aqui; "
+            "mude as peças de dentro dele."
+        )
 
     position = document.setdefault("position", {})
     for field in ("x", "y", "z", "width", "height", "tabOrder"):
@@ -1327,41 +1498,77 @@ def edit_object(
             group["groupMode"] = changes["group_mode"]
     elif isinstance(visual, dict):
         container = visual.setdefault("visualContainerObjects", {})
+        # Só grava o que foi pedido: cor nova não reseta largura,
+        # raio, transparência nem liga título que estava desligado.
         if changes.get("background"):
             _set_props(container, "background", {
                 "show": _literal("true"),
                 "color": _literal_color(changes["background"]),
             })
-        if changes.get("border"):
-            _set_props(container, "border", {
-                "show": _literal("true"),
-                "color": _literal_color(changes["border"]),
-                "width": _literal(f"{float(changes.get('border_width', 2)):g}D"),
-                "radius": _literal(f"{float(changes.get('radius', 12)):g}D"),
-            })
-        if changes.get("title") is not None or changes.get("title_color"):
-            props: dict[str, Any] = {"show": _literal("true")}
+        if changes.get("border") or changes.get("border_width") is not None \
+                or changes.get("radius") is not None:
+            props = {"show": _literal("true")}
+            if changes.get("border"):
+                props["color"] = _literal_color(changes["border"])
+            if changes.get("border_width") is not None:
+                props["width"] = _literal(f"{float(changes['border_width']):g}D")
+            if changes.get("radius") is not None:
+                props["radius"] = _literal(f"{float(changes['radius']):g}D")
+            _set_props(container, "border", props)
+        if changes.get("title") is not None or changes.get("title_color") \
+                or changes.get("title_show") is not None:
+            props = {}
             if changes.get("title") is not None:
                 props["text"] = _literal_text(str(changes["title"]))
+                if changes.get("title_show") is None:
+                    props["show"] = _literal("true")
             if changes.get("title_color"):
                 props["fontColor"] = _literal_color(changes["title_color"])
+            if changes.get("title_show") is not None:
+                props["show"] = _literal(
+                    "true" if changes["title_show"] else "false"
+                )
             _set_props(container, "title", props)
 
         visual_type = visual.get("visualType")
         objects = visual.setdefault("objects", {})
+        if changes.get("text") is not None and visual_type not in (
+            "textbox", "actionButton", "basicShape", "shape",
+            "pageNavigator", "bookmarkNavigator",
+        ):
+            raise ValueError("Texto escrito só vale para texto, botão e forma.")
         if changes.get("text") is not None:
             if visual_type == "textbox":
+                # Troca só o texto, preservando fonte, tamanho, cor,
+                # negrito e alinhamento que já estavam no arquivo.
+                general = _props(objects, "general")
+                paragraphs = general.get("paragraphs")
+                first_style: dict[str, Any] = {}
+                alignment = "left"
+                if isinstance(paragraphs, list) and paragraphs:
+                    first = paragraphs[0] if isinstance(paragraphs[0], dict) else {}
+                    alignment = first.get("horizontalTextAlignment") or "left"
+                    runs = first.get("textRuns") or []
+                    if runs and isinstance(runs[0], dict):
+                        first_style = dict(runs[0].get("textStyle") or {})
+                if not first_style:
+                    first_style = {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": f"{int(changes.get('font_size', 18))}pt",
+                        "color": changes.get("text_color") or "#FFFFFF",
+                    }
+                else:
+                    if changes.get("font_size") is not None:
+                        first_style["fontSize"] = f"{int(changes['font_size'])}pt"
+                    if changes.get("text_color"):
+                        first_style["color"] = changes["text_color"]
                 _set_props(objects, "general", {
                     "paragraphs": [{
                         "textRuns": [{
                             "value": changes["text"],
-                            "textStyle": {
-                                "fontFamily": "Segoe UI",
-                                "fontSize": f"{int(changes.get('font_size', 18))}pt",
-                                "color": changes.get("text_color") or "#FFFFFF",
-                            },
+                            "textStyle": first_style,
                         }],
-                        "horizontalTextAlignment": "left",
+                        "horizontalTextAlignment": alignment,
                     }]
                 })
             else:
@@ -1374,29 +1581,45 @@ def edit_object(
                     _set_props(objects, "text", {
                         "fontColor": _literal_color(changes["text_color"]),
                     })
-        if visual_type in ("basicShape", "shape") and changes.get("fill"):
-            _set_props(objects, "fill", {
-                "show": _literal("true"),
-                "fillColor": _literal_color(changes["fill"]),
-            })
+        if visual_type in ("basicShape", "shape"):
+            if changes.get("fill"):
+                _set_props(objects, "fill", {
+                    "show": _literal("true"),
+                    "fillColor": _literal_color(changes["fill"]),
+                })
             if changes.get("shape_type"):
                 _set_props(objects, "general", {
-                    "shapeType": _literal(f"'{changes['shape_type']}'"),
+                    "shapeType": _literal_text(str(changes["shape_type"])),
                 })
         if changes.get("action_type"):
             action_type = changes["action_type"]
             props = {
                 "show": _literal("true"),
-                "type": _literal(f"'{action_type}'"),
+                "type": _literal_text(str(action_type)),
             }
             target = changes.get("action_target") or ""
             if action_type == "Bookmark":
-                props["bookmark"] = _literal(f"'{_safe_name(target, 'bookmark')}'")
+                props["bookmark"] = _literal_text(_safe_name(target, "bookmark"))
             elif action_type == "PageNavigation":
-                props["navigationSection"] = _literal(f"'{_safe_name(target, 'página')}'")
+                props["navigationSection"] = _literal_text(_safe_name(target, "página"))
+            elif action_type == "Drillthrough":
+                props["drillthroughSection"] = _literal_text(
+                    _safe_name(target, "página")
+                )
             elif action_type == "WebUrl":
-                props["webUrl"] = _literal(f"'{target}'")
-            container["visualLink"] = [{"properties": props}]
+                props["webUrl"] = _literal_text(str(target))
+            existing = container.get("visualLink")
+            if isinstance(existing, list) and existing and isinstance(existing[0], dict):
+                merged = dict(existing[0])
+                merged_props = dict(merged.get("properties") or {})
+                for stale in ("bookmark", "navigationSection", "webUrl",
+                              "drillthroughSection"):
+                    merged_props.pop(stale, None)
+                merged_props.update(props)
+                merged["properties"] = merged_props
+                container["visualLink"] = [merged]
+            else:
+                container["visualLink"] = [{"properties": props}]
         elif changes.get("action_type") == "":
             container.pop("visualLink", None)
 
@@ -1468,7 +1691,7 @@ def _kit_doc(report_dir, page_id, group_id, z, visual_type,
         container["visualLink"] = [{"properties": {
             "show": _literal("true"),
             "type": _literal("'PageNavigation'"),
-            "navigationSection": _literal(f"'{action}'"),
+            "navigationSection": _literal_text(str(action)),
         }}]
     document = {
         "$schema": _schema_of(report_dir),
@@ -1508,7 +1731,7 @@ def _kit_text(report_dir, page_id, group_id, z, x, y, width, height,
 def _kit_shape(report_dir, page_id, group_id, z, x, y, width, height,
                fill, *, shape="rectangle", transparency=0, line=None):
     objects: dict[str, Any] = {}
-    _set_props(objects, "general", {"shapeType": _literal(f"'{shape}'")})
+    _set_props(objects, "general", {"shapeType": _literal_text(str(shape))})
     _set_props(objects, "fill", {
         "show": _literal("true"), "fillColor": _literal_color(fill),
         "transparency": _literal(f"{transparency}D"),
@@ -1573,7 +1796,7 @@ def _create_kit(report_dir, page_id, kind, *, text, resource_name,
             })
             _set_props(objects, "text", {
                 "show": _literal("true"),
-                "text": _literal(f"'{icons[index]}'"),
+                "text": _literal_text(str(icons[index])),
                 "fontColor": _literal_color(_V35["white"]),
                 "fontSize": _literal("16D"),
             })
@@ -1768,7 +1991,7 @@ def create_object(
                 "show": _literal("true"), "fillColor": _literal_color(fill),
             })
             _set_props(objects, "text", {
-                "show": _literal("true"), "text": _literal(f"'{label}'"),
+                "show": _literal("true"), "text": _literal_text(str(label)),
                 "fontColor": _literal_color(text_color),
             })
         elif kind == "actionButton":
@@ -1777,7 +2000,7 @@ def create_object(
                 "show": _literal("true"), "fillColor": _literal_color(fill),
             })
             _set_props(objects, "text", {
-                "show": _literal("true"), "text": _literal(f"'{label}'"),
+                "show": _literal("true"), "text": _literal_text(str(label)),
                 "fontColor": _literal_color(text_color),
                 "fontSize": _literal("12D"),
             })
@@ -2267,11 +2490,14 @@ def _register_resource(report_dir: Path, file_name: str) -> None:
          if isinstance(entry, dict) and entry.get("path") == file_name),
         None,
     )
-    entry_data = {"name": file_name, "path": file_name, "type": "Image"}
     if item is None:
-        items.append(entry_data)
+        items.append({"name": file_name, "path": file_name, "type": "Image"})
     else:
-        item.update(entry_data)
+        # Nome registrado pode diferir do arquivo (logo123): quem
+        # aponta para ele quebraria se renomeasse aqui.
+        item["path"] = file_name
+        item["type"] = "Image"
+        item.setdefault("name", file_name)
     _write_json(report_path, report)
 
 
@@ -2336,7 +2562,7 @@ def place_svg_image(
             "visualContainerObjects": {
                 "title": [{"properties": {
                     "show": _literal("false"),
-                    "text": _literal(f"'{label}'"),
+                    "text": _literal_text(str(label)),
                 }}],
                 "visualHeader": [{"properties": {
                     "show": _literal("false"),
@@ -2480,6 +2706,17 @@ def duplicate_object(report_dir: Path, page_id: str, object_id: str) -> str:
     position["y"] = float(position.get("y") or 0) + 24
     position["z"] = int(position.get("z") or 0) + 1
     _write_json(_visual_path(report_dir, page_id, new_id), document)
+    if isinstance(document.get("visualGroup"), dict):
+        # Grupo duplicado leva os filhos junto, apontando para a cópia.
+        data = inventory(report_dir)
+        page = next((pg for pg in data["pages"] if pg["id"] == page_id), None)
+        for obj in (page or {}).get("objects", []):
+            if obj.get("parent_group") == object_id and obj.get("document"):
+                child = copy.deepcopy(obj["document"])
+                child_id = _new_id(report_dir, "studiobi")
+                child["name"] = child_id
+                child["parentGroupName"] = new_id
+                _write_json(_visual_path(report_dir, page_id, child_id), child)
     return new_id
 
 
@@ -2523,8 +2760,8 @@ def edit_page(report_dir: Path, page_id: str, changes: dict[str, Any]) -> str:
     if changes.get("background_color"):
         objects = document.setdefault("objects", {})
         _set_props(objects, "background", {
+            "show": _literal("true"),
             "color": _literal_color(changes["background_color"]),
-            "transparency": _literal("0D"),
         })
     _write_json(page_file, document)
 

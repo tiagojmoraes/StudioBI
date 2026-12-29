@@ -23,6 +23,7 @@ from typing import Any
 
 from objects_workbench import (
     _literal,
+    _literal_text,
     _literal_color,
     _new_id,
     _read_json,
@@ -203,7 +204,7 @@ def _write_button(
     })
     _set_props(objects, "text", {
         "show": _literal("true"),
-        "text": _literal(f"'{spec_trigger['label']}'"),
+        "text": _literal_text(str(spec_trigger["label"])),
         "fontColor": _literal_color("#FFFFFF"),
         "fontSize": _literal("14D"),
     })
@@ -230,7 +231,7 @@ def _write_button(
                 "visualLink": [{"properties": {
                     "show": _literal("true"),
                     "type": _literal("'Bookmark'"),
-                    "bookmark": _literal(f"'{bookmark_id}'"),
+                    "bookmark": _literal_text(bookmark_id),
                 }}],
             },
         },
@@ -271,6 +272,13 @@ def create_interaction(
     page = next((p for p in data["pages"] if p["id"] == page_id), None)
     if page is None:
         raise FileNotFoundError(f"Página não encontrada: {page_id}")
+    if len(set(panel_ids)) != len(panel_ids):
+        raise ValueError("O mesmo painel foi escolhido duas vezes.")
+    # Meta de bookmarks legível antes de gravar qualquer coisa:
+    # falhar no meio deixava botão criado e painel escondido.
+    _meta_file = report_dir / "definition" / "bookmarks" / "bookmarks.json"
+    if _meta_file.is_file():
+        _read_json(_meta_file)
     by_id = {obj["id"]: obj for obj in page["objects"] if obj.get("document")}
     panels = []
     for panel_id in panel_ids:
@@ -311,6 +319,9 @@ def create_interaction(
         "name": display_name,
         "page_id": page_id,
         "panels": [panel["id"] for panel in panels],
+        "panels_originally_hidden": [
+            bool(panel.get("is_hidden")) for panel in panels
+        ],
         "labels": clean_labels,
         "bookmarks": bookmark_ids,
         "triggers": trigger_specs,
@@ -428,9 +439,13 @@ def delete_interaction(report_dir: Path, interaction_id: str) -> str:
         ).parent
         if button_folder.is_dir():
             shutil.rmtree(button_folder)
-    for panel_id in spec.get("panels") or []:
+    _originally = spec.get("panels_originally_hidden") or []
+    for _index, panel_id in enumerate(spec.get("panels") or []):
         if _visual_path(report_dir, spec["page_id"], panel_id).is_file():
-            _set_initial_hidden(report_dir, spec["page_id"], panel_id, False)
+            _set_initial_hidden(
+                report_dir, spec["page_id"], panel_id,
+                bool(_originally[_index]) if _index < len(_originally) else False,
+            )
     return (
         f"Interação “{spec['name']}” excluída: bookmarks e botões "
         "gerados removidos, seus objetos ficaram."
@@ -452,6 +467,21 @@ def update_interaction(
     )
     if spec is None:
         raise FileNotFoundError(f"Interação não encontrada: {interaction_id}")
+    # Valida a nova escolha ANTES de apagar a interação atual.
+    if len(set(panel_ids)) != len(panel_ids):
+        raise ValueError("O mesmo painel foi escolhido duas vezes.")
+    _data = inventory(report_dir)
+    _page = next((p for p in _data["pages"] if p["id"] == spec["page_id"]), None)
+    if _page is None:
+        raise FileNotFoundError(f"Página não encontrada: {spec['page_id']}")
+    _by_id = {obj["id"]: obj for obj in _page["objects"] if obj.get("document")}
+    _panels = []
+    for _panel_id in panel_ids:
+        if _panel_id not in _by_id:
+            raise ValueError(f"Objeto não está nesta página: {_panel_id}")
+        _panels.append(_by_id[_panel_id])
+    _plan(spec["kind"], name.strip() or spec["name"], _panels,
+          [str(label).strip() for label in labels or []], _page)
     delete_interaction(report_dir, interaction_id)
     return create_interaction(
         report_dir, spec["page_id"], spec["kind"], name, panel_ids,

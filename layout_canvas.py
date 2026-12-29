@@ -844,16 +844,14 @@ export default function (component) {
       const dy = (event.clientY - drag.startY) * pageHeight / bounds.height
       if (Math.abs(dx) + Math.abs(dy) > 1) drag.moved = true
       if (drag.resizing) {
-        const maxWidth = pageWidth - drag.start.x
-        const maxHeight = pageHeight - drag.start.y
         positions[item.id] = {
           ...drag.start,
-          width: clamp(Math.round(drag.start.width + dx), 1, maxWidth),
-          height: clamp(Math.round(drag.start.height + dy), 1, maxHeight),
+          width: Math.max(1, Math.round(drag.start.width + dx)),
+          height: Math.max(1, Math.round(drag.start.height + dy)),
         }
       } else {
-        let nextX = clamp(Math.round(drag.start.x + dx), 0, pageWidth - drag.start.width)
-        let nextY = clamp(Math.round(drag.start.y + dy), 0, pageHeight - drag.start.height)
+        let nextX = clamp(Math.round(drag.start.x + dx), -drag.start.width + 40, pageWidth - 40)
+        let nextY = clamp(Math.round(drag.start.y + dy), -drag.start.height + 40, pageHeight - 40)
         const snap = 8
         const linesX = [0, pageWidth / 2, pageWidth]
         const linesY = [0, pageHeight / 2, pageHeight]
@@ -869,7 +867,7 @@ export default function (component) {
         for (const line of linesX) {
           for (const edge of [nextX, nextX + drag.start.width / 2, nextX + drag.start.width]) {
             if (Math.abs(edge - line) <= snap) {
-              nextX = clamp(Math.round(nextX + (line - edge)), 0, pageWidth - drag.start.width)
+              nextX = clamp(Math.round(nextX + (line - edge)), -drag.start.width + 40, pageWidth - 40)
               guideX = line
               break
             }
@@ -879,7 +877,7 @@ export default function (component) {
         for (const line of linesY) {
           for (const edge of [nextY, nextY + drag.start.height / 2, nextY + drag.start.height]) {
             if (Math.abs(edge - line) <= snap) {
-              nextY = clamp(Math.round(nextY + (line - edge)), 0, pageHeight - drag.start.height)
+              nextY = clamp(Math.round(nextY + (line - edge)), -drag.start.height + 40, pageHeight - 40)
               guideY = line
               break
             }
@@ -924,18 +922,16 @@ export default function (component) {
       const step = event.shiftKey ? 10 : 1
       const current = positions[item.id]
       if (event.shiftKey) {
-        const maxWidth = pageWidth - current.x
-        const maxHeight = pageHeight - current.y
         positions[item.id] = {
           ...current,
-          width: clamp(current.width + movement[0] * step, 1, maxWidth),
-          height: clamp(current.height + movement[1] * step, 1, maxHeight),
+          width: Math.max(1, current.width + movement[0] * step),
+          height: Math.max(1, current.height + movement[1] * step),
         }
       } else {
         positions[item.id] = {
           ...current,
-          x: clamp(current.x + movement[0] * step, 0, pageWidth - current.width),
-          y: clamp(current.y + movement[1] * step, 0, pageHeight - current.height),
+          x: clamp(current.x + movement[0] * step, -current.width + 40, pageWidth - 40),
+          y: clamp(current.y + movement[1] * step, -current.height + 40, pageHeight - 40),
         }
       }
       for (const candidate of data.objects) renderPosition(candidate)

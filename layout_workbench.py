@@ -511,11 +511,12 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 
 def _visual_kind(folder_name: str, visual_type: str) -> str:
-    name = folder_name.casefold()
+    # Quem manda é o tipo real do visual; nome de pasta é ID e
+    # pode conter "card"/"slicer" por acaso.
     kind = visual_type.casefold()
-    if "slicer" in name or "slicer" in kind:
+    if "slicer" in kind:
         return "filter"
-    if "card" in name or "card" in kind:
+    if "card" in kind:
         return "card"
     if kind in ("textbox", "basicshape", "shape", "image", "actionbutton",
                 "pagenavigator", "bookmarknavigator", "visualgroup"):
@@ -548,7 +549,56 @@ def _visual_label(visual: dict[str, Any], fallback: str) -> str:
     return str(visual.get("visualType") or fallback)
 
 
-def _format_value(value: Any) -> Any:
+_THEME_COLORS_CACHE: dict[str, tuple[float, list[str]]] = {}
+
+
+def _theme_colors(report_dir: Path | None) -> list[str]:
+    """dataColors do tema custom ativo, para resolver cor de tema."""
+    if report_dir is None:
+        return []
+    report_file = report_dir / "definition" / "report.json"
+    try:
+        stamp = report_file.stat().st_mtime
+    except OSError:
+        return []
+    cached = _THEME_COLORS_CACHE.get(str(report_dir))
+    if cached and cached[0] == stamp:
+        return cached[1]
+    colors: list[str] = []
+    try:
+        report = _read_json(report_file)
+        custom = ((report.get("themeCollection") or {}).get("customTheme") or {})
+        name = custom.get("name")
+        if isinstance(name, str) and name:
+            theme_file = (
+                report_dir / "StaticResources" / "RegisteredResources" / Path(name).name
+            )
+            if theme_file.is_file():
+                theme = _read_json(theme_file)
+                colors = [
+                    c for c in theme.get("dataColors") or []
+                    if isinstance(c, str)
+                ]
+    except (OSError, ValueError):
+        colors = []
+    _THEME_COLORS_CACHE[str(report_dir)] = (stamp, colors)
+    return colors
+
+
+def _shade(hex_color: str, percent: float) -> str:
+    """Percent do ThemeDataColor: positivo clareia, negativo escurece."""
+    try:
+        rgb = [int(hex_color[i:i + 2], 16) for i in (1, 3, 5)]
+    except (ValueError, IndexError):
+        return hex_color
+    if percent > 0:
+        rgb = [round(c + (255 - c) * percent) for c in rgb]
+    else:
+        rgb = [round(c * (1 + percent)) for c in rgb]
+    return "#" + "".join(f"{max(0, min(255, c)):02X}" for c in rgb)
+
+
+def _format_value(value: Any, theme_colors: list[str] | None = None) -> Any:
     """Literal PBIR (expr.Literal / solid.color) ou valor puro -> Python.
 
     Referência de tema (ThemeDataColor) e expressão calculada não têm
@@ -570,7 +620,13 @@ def _format_value(value: Any) -> Any:
             return raw
         solid = value.get("solid")
         if isinstance(solid, dict) and "color" in solid:
-            return _format_value(solid["color"])
+            return _format_value(solid["color"], theme_colors)
+        theme_color = (value.get("expr") or {}).get("ThemeDataColor")
+        if isinstance(theme_color, dict) and theme_colors:
+            color_id = theme_color.get("ColorId")
+            if isinstance(color_id, int) and 0 <= color_id < len(theme_colors):
+                percent = theme_color.get("Percent") or 0
+                return _shade(theme_colors[color_id], float(percent))
         return None
     if isinstance(value, (str, int, float, bool)):
         return value
@@ -647,9 +703,11 @@ def _visual_format(
     objects = visual.get("objects") or {}
     fmt: dict[str, Any] = {}
 
+    theme_colors = _theme_colors(report_dir)
+
     def take(key: str, props: dict[str, Any], *names: str) -> None:
         for name in names:
-            value = _format_value(props.get(name))
+            value = _format_value(props.get(name), theme_colors)
             if value is not None and value != "":
                 fmt[key] = value
                 return
@@ -704,7 +762,7 @@ def _visual_format(
     series = [
         color
         for props in _card_props(objects, "dataPoint")
-        for color in [_format_value(props.get("fill"))]
+        for color in [_format_value(props.get("fill"), theme_colors)]
         if isinstance(color, str) and color
     ]
     if series:
@@ -911,13 +969,12 @@ def _load_pages(report_dir: Path) -> list[dict[str, Any]]:
                 if isinstance(value, bool) or not isinstance(value, (int, float)):
                     value = default
                 position[field] = value
-            # Canvas não pode quebrar com objeto fora da página
-            # (filho de grupo pode ter posição relativa): limita a
-            # exibição, o documento original fica intacto.
-            position["width"] = max(1, min(position["width"], width))
-            position["height"] = max(1, min(position["height"], height))
-            position["x"] = max(0, min(position["x"], width - position["width"]))
-            position["y"] = max(0, min(position["y"], height - position["height"]))
+            # Posição é a do arquivo, sem cortar: objeto fora da
+            # página (menu recolhido), maior que a página (fundo) e
+            # filho de grupo (posição relativa) são legítimos no
+            # Power BI. Cortar aqui fazia salvar gravar cortado.
+            position["width"] = max(1, position["width"])
+            position["height"] = max(1, position["height"])
             for field in ("z", "tabOrder"):
                 if isinstance(raw_position.get(field), (int, float)):
                     position[field] = raw_position[field]
@@ -943,6 +1000,10 @@ def _load_pages(report_dir: Path) -> list[dict[str, Any]]:
             "height": height,
             "display_option": page.get("displayOption"),
             "visibility": page.get("visibility"),
+            "background": _format_value(
+                ((_card_props(page.get("objects") or {}, "background") or [{}])[0]).get("color"),
+                _theme_colors(report_dir),
+            ),
             "active": folder_name == active_page,
             "diagnostics": diagnostics,
             "visuals": visuals,
@@ -964,6 +1025,7 @@ def project_summary(report_dir: Path) -> list[dict[str, Any]]:
             ),
             "display_option": page.get("display_option"),
             "visibility": page.get("visibility"),
+            "background": page.get("background"),
             "active": page.get("active", False),
             "diagnostics": page.get("diagnostics", []),
             "visuals": [
@@ -1006,10 +1068,22 @@ def _target_positions(
     height = page["height"]
     if margin < 0 or gap < 0 or margin * 2 >= min(width, height):
         raise ValueError("Margens e espaçamentos não cabem nas dimensões desta página.")
-    visuals = page["visuals"]
-    filters = [item for item in visuals if item["kind"] == "filter"]
-    cards = [item for item in visuals if item["kind"] == "card"]
-    charts = [item for item in visuals if item["kind"] == "chart"]
+    # Filho de grupo tem posição relativa ao grupo e objeto
+    # escondido costuma ser menu/janela: organizar não mexe neles,
+    # senão desmonta o grupo e traz o escondido para a página.
+    visuals = [
+        item for item in page["visuals"]
+        if not item.get("parent_group") and not item.get("is_hidden")
+        and item.get("document") is not None
+    ]
+    def _reading_order(items):
+        return sorted(items, key=lambda v: (
+            v["position"].get("y", 0), v["position"].get("x", 0),
+            v["position"].get("tabOrder") or 0,
+        ))
+    filters = _reading_order([i for i in visuals if i["kind"] == "filter"])
+    cards = _reading_order([i for i in visuals if i["kind"] == "card"])
+    charts = _reading_order([i for i in visuals if i["kind"] == "chart"])
     positions: dict[Path, dict[str, int]] = {}
 
     # O fundo (pattern) não entra na conta do lugar: posição é só da
@@ -1103,6 +1177,16 @@ def _target_positions(
                 "height": row_height,
             }
 
+    for position in positions.values():
+        if (
+            position["x"] < 0 or position["y"] < 0
+            or position["x"] + position["width"] > width + 1
+            or position["y"] + position["height"] > height + 1
+        ):
+            raise ValueError(
+                "Não cabe tudo organizado nesta página com essa margem "
+                "e esse espaço. Diminua a margem/espaço ou arrume na mão."
+            )
     return positions
 
 
@@ -1123,7 +1207,7 @@ def calculate_page_layout(
         visual["folder"]: target_positions.get(
             visual["path"],
             {
-                key: int(visual["position"].get(key, 0))
+                key: visual["position"].get(key, 0)
                 for key in ("x", "y", "width", "height")
             },
         )
@@ -1191,8 +1275,8 @@ def align_visual_positions(
 
     for visual_id in selected:
         position = aligned[visual_id]
-        position["x"] = max(0, min(round(position["x"]), page_width - position["width"]))
-        position["y"] = max(0, min(round(position["y"]), page_height - position["height"]))
+        position["x"] = round(position["x"])
+        position["y"] = round(position["y"])
     return aligned
 
 
@@ -1306,16 +1390,12 @@ def save_pages_visual_positions(
                 ):
                     raise ValueError(f"O campo {field} do visual {visual_id} é inválido.")
                 values[field] = value
-            if (
-                values["x"] < 0
-                or values["y"] < 0
-                or values["width"] <= 0
-                or values["height"] <= 0
-                or values["x"] + values["width"] > page["width"]
-                or values["y"] + values["height"] > page["height"]
-            ):
+            # Fora da página e maior que a página são legítimos
+            # (menu recolhido, fundo, filho de grupo): só tamanho
+            # precisa ser positivo.
+            if values["width"] <= 0 or values["height"] <= 0:
                 raise ValueError(
-                    f"O visual {visual_id} precisa ficar dentro dos limites da página."
+                    f"O visual {visual_id} precisa de largura e altura positivas."
                 )
 
             visual_path = visual_by_id[visual_id]["path"]
@@ -1333,7 +1413,9 @@ def save_pages_visual_positions(
         updated_counts[page_id] = len(positions)
 
     for visual_path, content in updates:
-        visual_path.write_text(content, encoding="utf-8")
+        temporary = visual_path.with_suffix(".json.tmp")
+        temporary.write_text(content, encoding="utf-8")
+        temporary.replace(visual_path)
     return updated_counts
 
 
@@ -1462,9 +1544,10 @@ def preview_svg(
         y = float(position.get("y", 0))
         visual_width = float(position.get("width", 0))
         visual_height = float(position.get("height", 0))
-        label = {"filter": "Filtro", "card": "Indicador", "chart": "Gráfico"}[
-            visual["kind"]
-        ]
+        label = {
+            "filter": "Filtro", "card": "Indicador", "chart": "Gráfico",
+            "table": "Tabela", "component": "Peça",
+        }.get(visual["kind"], "Quadro")
         # Fundo muda só o fundo: filtro não ganha cor nova por causa
         # do desenho de fundo escolhido.
         fill = palette["surface"]
@@ -1857,6 +1940,47 @@ def _element_styles(palette: dict[str, Any], accent_color: str) -> dict[str, Any
         },
         "barChart": {"*": chart},
         "columnChart": {"*": chart},
+        "lineChart": {"*": chart},
+        "areaChart": {"*": chart},
+        "scatterChart": {"*": chart},
+        "stackedBarChart": {"*": chart},
+        "stackedColumnChart": {"*": chart},
+        "hundredPercentStackedBarChart": {"*": chart},
+        "hundredPercentStackedColumnChart": {"*": chart},
+        "lineStackedColumnComboChart": {"*": chart},
+        "lineClusteredColumnComboChart": {"*": chart},
+        "waterfallChart": {"*": chart},
+        "funnel": {"*": chart},
+        "treemap": {"*": chart},
+        "ribbonChart": {"*": chart},
+        "map": {"*": chart},
+        "filledMap": {"*": chart},
+        "card": {"*": card},
+        "multiRowCard": {"*": card},
+        "kpi": {"*": card},
+        "gauge": {"*": card},
+        "advancedSlicerVisual": {"*": slicer},
+        "tableEx": {"*": {**container,
+            "values": [{"fontColor": _solid(fg), "fontFamily": "Segoe UI"}],
+            "columnHeaders": [{
+                "fontColor": _solid(title_color),
+                "backgroundColor": _solid(surface),
+                "fontFamily": "Segoe UI Semibold",
+            }],
+            "grid": [{"gridColor": _solid(border_color)}],
+        }},
+        "pivotTable": {"*": {**container,
+            "values": [{"fontColor": _solid(fg), "fontFamily": "Segoe UI"}],
+            "columnHeaders": [{
+                "fontColor": _solid(title_color),
+                "backgroundColor": _solid(surface),
+                "fontFamily": "Segoe UI Semibold",
+            }],
+            "rowHeaders": [{
+                "fontColor": _solid(fg), "fontFamily": "Segoe UI",
+            }],
+            "grid": [{"gridColor": _solid(border_color)}],
+        }},
     }
 
 
@@ -1926,8 +2050,9 @@ def _update_theme(
         raise FileNotFoundError(f"Não encontrei a definição do relatório: {report_json_path}")
     report = _read_json(report_json_path)
     version = {"page": "1.0.0", "report": "1.0.0", "visual": "1.0.0"}
+    existing_collection = report.get("themeCollection") or {}
     report["themeCollection"] = {
-        "baseTheme": {
+        "baseTheme": existing_collection.get("baseTheme") or {
             "name": "CY24SU10",
             "reportVersionAtImport": version,
             "type": "SharedResources",
@@ -1960,6 +2085,10 @@ def _register_resources(
         raise FileNotFoundError(f"Não encontrei a definição do relatório: {report_json_path}")
     report = _read_json(report_json_path)
     packages = report.setdefault("resourcePackages", [])
+    if not isinstance(packages, list):
+        raise ValueError("report.json com resourcePackages inválido; nada foi gravado.")
+    packages = [item for item in packages if isinstance(item, dict)]
+    report["resourcePackages"] = packages
     registered = next(
         (item for item in packages if item.get("name") == "RegisteredResources"),
         None,
@@ -2027,14 +2156,29 @@ def _apply_element_objects(
     for card_name, entries in cards.items():
         if card_name in _CONTAINER_CARDS:
             continue
+        # Mescla no que já existe: selector por categoria e
+        # propriedades fora do conceito não podem sumir ao aplicar.
+        existing = objects.get(card_name)
+        existing = existing if isinstance(existing, list) else []
         converted = []
-        for entry in entries:
+        for index, entry in enumerate(entries):
             properties = {
                 key: _theme_value_to_literal(value)
                 for key, value in entry.items()
             }
             written += len(properties)
-            converted.append({"properties": properties})
+            base = (
+                dict(existing[index])
+                if index < len(existing) and isinstance(existing[index], dict)
+                else {}
+            )
+            merged_props = dict(base.get("properties") or {})
+            merged_props.update(properties)
+            base["properties"] = merged_props
+            converted.append(base)
+        # Entradas além das do conceito (ex.: cor por categoria)
+        # ficam como estavam.
+        converted.extend(existing[len(entries):])
         objects[card_name] = converted
     return written
 
@@ -2073,6 +2217,13 @@ def _apply_visual_formatting(
             visual_obj = data.get("visual")
             if not isinstance(visual_obj, dict):
                 continue
+            if str(visual.get("type", "")) in (
+                "textbox", "basicShape", "shape", "image", "actionButton",
+                "pageNavigator", "bookmarkNavigator",
+            ):
+                # Peça desenhada não ganha fundo/borda/título de
+                # quadro por aplicar conceito.
+                continue
             # 60/30/10: contorno e título iguais em todos os quadros;
             # o impacto (10%) fica no destaque, não em arco-íris.
             neon = palette.get("border_color", accent_color)
@@ -2081,45 +2232,46 @@ def _apply_visual_formatting(
             if not isinstance(container, dict):
                 container = {}
                 visual_obj["visualContainerObjects"] = container
-            container["background"] = [
-                {
-                    "properties": {
-                        "show": _literal("true"),
-                        "color": _literal_color(palette["surface"]),
-                        "transparency": _literal(
-                            f"{int(palette.get('surface_transparency', 0))}D"
-                        ),
-                    }
-                }
-            ]
-            container["border"] = [
-                {
-                    "properties": {
-                        "show": _literal("true"),
-                        "color": _literal_color(neon),
-                        "width": _literal(
-                            f"{int(palette.get('border_width', 2))}D"
-                        ),
-                        "radius": _literal(f"{int(palette.get('radius', 12))}D"),
-                    }
-                }
-            ]
-            # título: preserva texto que já existir, só pinta
-            title_props: dict[str, Any] = {}
+            def _merge_card(card: str, props: dict[str, Any]) -> None:
+                entries = container.get(card)
+                if isinstance(entries, list) and entries and isinstance(entries[0], dict):
+                    entry = dict(entries[0])
+                    merged = dict(entry.get("properties") or {})
+                    merged.update(props)
+                    entry["properties"] = merged
+                    container[card] = [entry, *entries[1:]]
+                else:
+                    container[card] = [{"properties": props}]
+
+            _merge_card("background", {
+                "show": _literal("true"),
+                "color": _literal_color(palette["surface"]),
+                "transparency": _literal(
+                    f"{int(palette.get('surface_transparency', 0))}D"
+                ),
+            })
+            _merge_card("border", {
+                "show": _literal("true"),
+                "color": _literal_color(neon),
+                "width": _literal(f"{int(palette.get('border_width', 2))}D"),
+                "radius": _literal(f"{int(palette.get('radius', 12))}D"),
+            })
+            # Título: preserva texto e ligado/desligado que já
+            # existir; quadro sem título não ganha título ligado.
             existing = container.get("title")
-            if isinstance(existing, list) and existing and isinstance(existing[0], dict):
-                title_props.update(existing[0].get("properties", {}))
-            title_props.update(
-                {
-                    "show": _literal("true"),
+            has_title = (
+                isinstance(existing, list) and existing
+                and isinstance(existing[0], dict)
+                and bool((existing[0].get("properties") or {}).get("text"))
+            )
+            if has_title:
+                _merge_card("title", {
                     "fontColor": _literal_color(title_color),
                     "fontSize": _literal("13D"),
                     "fontFamily": _literal(
                         f"'{palette.get('title_font', 'Segoe UI Semibold')}'"
                     ),
-                }
-            )
-            container["title"] = [{"properties": title_props}]
+                })
             # Todos os elementos do tipo (filtro, cartão, pizza,
             # barras/colunas) gravados no próprio quadro.
             _apply_element_objects(
@@ -2367,13 +2519,21 @@ def create_backup(report_dir: Path, backup_dir: Path | None = None) -> Path:
     backup_dir = backup_dir or report_dir.parent / "backups"
     backup_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-    archive_base = backup_dir / f"{report_dir.name}_{stamp}"
-    archive = Path(
-        shutil.make_archive(
-            str(archive_base),
-            "zip",
-            root_dir=report_dir.parent,
-            base_dir=report_dir.name,
-        )
-    )
+    archive = backup_dir / f"{report_dir.name}_{stamp}.zip"
+    import zipfile
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+        for path in sorted(report_dir.rglob("*")):
+            if path.is_file() and archive not in path.parents:
+                bundle.write(path, path.relative_to(report_dir.parent))
+        # .pbip e modelo semântico vizinhos entram: voltar atrás
+        # precisa do projeto inteiro, não só do relatório.
+        for sibling in sorted(report_dir.parent.iterdir()):
+            if sibling == report_dir or sibling == backup_dir:
+                continue
+            if sibling.is_file() and sibling.suffix.casefold() == ".pbip":
+                bundle.write(sibling, sibling.name)
+            elif sibling.is_dir() and sibling.name.endswith(".SemanticModel"):
+                for path in sorted(sibling.rglob("*")):
+                    if path.is_file():
+                        bundle.write(path, path.relative_to(report_dir.parent))
     return archive

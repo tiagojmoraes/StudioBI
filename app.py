@@ -158,7 +158,12 @@ def _show_problem(title: str, error: Any, action: str) -> None:
 
 
 def _show_success(message: Any) -> None:
-    """Sucesso simples; caminho da cópia de segurança vai para detalhes."""
+    """Sucesso simples; caminho da cópia de segurança vai para detalhes.
+
+    Guarda recado para depois do rerun: sem isso a confirmação
+    sumia e a pessoa repetia a ação achando que não salvou.
+    """
+    st.session_state["studio_flash"] = str(message)
     text = _plain_text(message)
     backup = ""
     if " Backup: " in text:
@@ -361,15 +366,7 @@ def _position_map(
             values[field] = value
         if values["width"] <= 0 or values["height"] <= 0:
             raise ValueError(f"O visual {visual_id} tem dimensões inválidas.")
-        if (
-            values["x"] < 0
-            or values["y"] < 0
-            or values["x"] + values["width"] > page_width
-            or values["y"] + values["height"] > page_height
-        ):
-            raise ValueError(
-                f"O visual {visual_id} está fora dos limites da página."
-            )
+        # Fora da página/maior que a página é legítimo no BI.
         positions[visual_id] = values
     return positions
 
@@ -377,6 +374,28 @@ def _position_map(
 def _signature(positions: dict[str, dict[str, int | float]]) -> str:
     encoded = json.dumps(positions, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _sync_widget(key: str, disk_value: Any) -> None:
+    """Campo acompanha o arquivo sem apagar o que a pessoa digitou.
+
+    Widget com key fixa ignora value= depois da primeira vez: sem
+    isto, renomear/arrastar/importar deixava valor velho na tela,
+    pronto para ser regravado por cima do novo ao salvar.
+    """
+    marker = f"{key}__disk"
+    previous_disk = st.session_state.get(marker, _SYNC_MISSING)
+    current = st.session_state.get(key, _SYNC_MISSING)
+    if current is _SYNC_MISSING or (
+        previous_disk is not _SYNC_MISSING
+        and current == previous_disk
+        and disk_value != previous_disk
+    ):
+        st.session_state[key] = disk_value
+    st.session_state[marker] = disk_value
+
+
+_SYNC_MISSING = object()
 
 
 def _canvas_key_for_page(report_dir: Path, page_id: str) -> str:
@@ -413,17 +432,53 @@ def _canvas_state(
             for visual_id, position in baseline.items()
         )
     )
-    changed_on_disk = (
-        previous_signature is not None
+    # Mudou no disco (Desktop, outra aba, importar): mescla por
+    # quadro. Quem a pessoa não mexeu adota o disco; arrasto não
+    # salvo dela continua. Descartar tudo apagava trabalho.
+    baseline_key = f"{key}_baseline_positions"
+    previous_baseline = st.session_state.get(baseline_key)
+    changed_on_disk = False
+    if (
+        isinstance(previous_positions, dict)
+        and isinstance(previous_baseline, dict)
+        and previous_signature is not None
         and previous_signature != current_signature
         and not draft_matches_disk
-    )
-    if changed_on_disk or not isinstance(state.get("editor_state"), dict):
+    ):
+        merged: dict[str, dict[str, int | float]] = {}
+        for visual_id, disk_position in baseline.items():
+            draft = previous_positions.get(visual_id)
+            old_disk = previous_baseline.get(visual_id)
+            if not isinstance(draft, dict) or not isinstance(old_disk, dict):
+                merged[visual_id] = dict(disk_position)
+            elif all(draft.get(f) == old_disk.get(f) for f in _POSITION_FIELDS):
+                merged[visual_id] = dict(disk_position)
+            elif all(disk_position.get(f) == old_disk.get(f) for f in _POSITION_FIELDS):
+                merged[visual_id] = {
+                    f: draft.get(f, disk_position[f]) for f in _POSITION_FIELDS
+                }
+            else:
+                # Os dois mexeram no mesmo quadro: fica o rascunho
+                # da pessoa e avisa, em vez de apagar calado.
+                merged[visual_id] = {
+                    f: draft.get(f, disk_position[f]) for f in _POSITION_FIELDS
+                }
+                changed_on_disk = True
+        editor = state.get("editor_state") if isinstance(state.get("editor_state"), dict) else {}
+        state["editor_state"] = {
+            "selected_id": editor.get("selected_id"),
+            "selected_ids": editor.get("selected_ids"),
+            "positions": merged,
+        }
+    if not isinstance(state.get("editor_state"), dict):
         selected_id = visuals[0]["id"] if visuals else None
         state["editor_state"] = {
             "selected_id": selected_id,
             "positions": baseline,
         }
+    st.session_state[baseline_key] = {
+        visual_id: dict(position) for visual_id, position in baseline.items()
+    }
     editor_state = state["editor_state"]
     selected_id = editor_state.get("selected_id")
     selected_ids = editor_state.get("selected_ids")
@@ -1557,6 +1612,15 @@ def _apply_concept(
 
 
 st.set_page_config(page_title="Layout BI Studio", layout="wide")
+_flash = st.session_state.pop("studio_flash", None)
+if _flash:
+    _flash_text = _plain_text(_flash)
+    if " Backup: " in _flash_text:
+        _flash_text = _flash_text.split(" Backup: ", 1)[0]
+    st.success(re.sub(r"\s+", " ", _flash_text).strip())
+_action_error_top = st.session_state.pop("studio_action_error", None)
+if _action_error_top:
+    st.error(_plain_text(_action_error_top))
 st.markdown(
     """
     <style>
@@ -1732,9 +1796,9 @@ if selected_id is not None:
 if changed_pages:
     changed_names = ", ".join(page_by_id[changed_id]["name"] for changed_id in changed_pages)
     st.warning(
-        f"Alguém mexeu nas páginas {changed_names} fora daqui. "
-        "Para não apagar esse trabalho, descartei o rascunho antigo "
-        "dessas páginas. Confira a página e arrume de novo se precisar."
+        f"Alguém mexeu nas páginas {changed_names} fora daqui, no mesmo "
+        "quadro que você estava arrumando. Mantive o seu rascunho; "
+        "confira antes de salvar."
     )
 
 
@@ -1890,7 +1954,7 @@ with tab_layout:
                 "Título que aparece na prévia",
                 value=page["name"],
                 max_chars=80,
-                key=f"title_{hashlib.sha256(str(report_dir).encode()).hexdigest()[:10]}",
+                key=f"title_{hashlib.sha256(str(report_dir).encode()).hexdigest()[:10]}_{page_id}",
             )
 
     first_visual_id = visuals[0]["id"] if visuals else None
@@ -1937,7 +2001,9 @@ with tab_layout:
             "format": visual.get("format") or {},
         }
         for visual in visuals
-        if visual["type"] != "visualGroup"
+        # Grupo aparece e arrasta como um só; filho tem posição
+        # relativa ao grupo, desenhar solto mostraria lugar errado.
+        if not visual.get("parent_group")
     ]
     layout_canvas(
         page_title=report_title.strip() or page["name"],
@@ -2069,15 +2135,10 @@ with tab_layout:
             "height": "Altura",
         }
         for index, field in enumerate(_POSITION_FIELDS):
-            minimum = 1 if field in ("width", "height") else 0
-            if field == "x":
-                maximum = page_width - selected_position["width"]
-            elif field == "y":
-                maximum = page_height - selected_position["height"]
-            elif field == "width":
-                maximum = page_width - selected_position["x"]
-            else:
-                maximum = page_height - selected_position["y"]
+            # Fora da página e maior que a página são legítimos:
+            # o campo aceita o valor real do arquivo.
+            minimum = 1 if field in ("width", "height") else -10000
+            maximum = 10000
             widget_key = _position_widget_key(canvas_key, selected_id, field)
             with coordinates[index]:
                 st.number_input(
@@ -2490,6 +2551,10 @@ with tab_objetos:
                     st.markdown("**Nome deste elemento**")
                     if _rename_filtered:
                         _selected_entry = _rename_filtered[_picked_index]
+                        _sync_widget(
+                            f"rename_one_{_selected_entry['key']}",
+                            _selected_entry["name"],
+                        )
                         _new_name = st.text_input(
                             "Nome que aparece no Power BI",
                             value=_selected_entry["name"],
@@ -2631,6 +2696,7 @@ with tab_objetos:
             if _editable_ids:
                 st.caption("Escolha a peça, mude e salve. O resto fica como está.")
                 _default_obj = selected_id if selected_id in _editable_ids else _editable_ids[0]
+                _sync_widget(f"edit_object_{page_id}", _default_obj)
                 _edit_id = st.selectbox(
                     "Peça que você quer mudar",
                     options=_editable_ids,
@@ -2643,22 +2709,41 @@ with tab_objetos:
                 )
                 _obj = _obj_by_id[_edit_id]
                 _opos = _obj.get("position") or {}
+                def _hex(value, fallback):
+                    return value if isinstance(value, str) and len(value) == 7 and value.startswith("#") else fallback
+                # Campo acompanha o arquivo (arrasto, renomear,
+                # importar) sem apagar o que a pessoa digitou.
+                _sync_widget(f"eo_x_{_edit_id}", float(_opos.get("x") or 0))
+                _sync_widget(f"eo_y_{_edit_id}", float(_opos.get("y") or 0))
+                _sync_widget(f"eo_w_{_edit_id}", float(_opos.get("width") or 120))
+                _sync_widget(f"eo_h_{_edit_id}", float(_opos.get("height") or 60))
+                _sync_widget(f"eo_title_{_edit_id}", _obj.get("title") or "")
+                _sync_widget(f"eo_text_{_edit_id}", _obj.get("text") or "")
+                _sync_widget(
+                    f"eo_label_{_edit_id}",
+                    _obj["label"] if _obj["type"] == "visualGroup" else "",
+                )
+                _sync_widget(f"eo_bg_{_edit_id}", _hex(_obj.get("background"), "#151A2D"))
+                _sync_widget(f"eo_border_{_edit_id}", _hex(_obj.get("border"), "#00F0FF"))
+                _sync_widget(f"eo_tcolor_{_edit_id}", _hex(_obj.get("title_color"), "#FFFFFF"))
+                _sync_widget(f"eo_fill_{_edit_id}", _hex(_obj.get("fill"), "#151A2D"))
+                _sync_widget(f"eo_hidden_{_edit_id}", bool(_obj.get("is_hidden")))
+                _sync_widget(f"eo_z_{_edit_id}", float(_opos.get("z") or 0))
+                _sync_widget(f"eo_tab_{_edit_id}", float(_opos.get("tabOrder") or 0))
                 _ecols = st.columns(4)
                 _new_x = _ecols[0].number_input("Distância da esquerda", value=float(_opos.get("x") or 0), key=f"eo_x_{_edit_id}", help="Quanto maior, mais para a direita.")
                 _new_y = _ecols[1].number_input("Distância do topo", value=float(_opos.get("y") or 0), key=f"eo_y_{_edit_id}", help="Quanto maior, mais para baixo.")
                 _new_w = _ecols[2].number_input("Largura", min_value=1.0, value=float(_opos.get("width") or 120), key=f"eo_w_{_edit_id}")
                 _new_h = _ecols[3].number_input("Altura", min_value=1.0, value=float(_opos.get("height") or 60), key=f"eo_h_{_edit_id}")
                 _ecols3 = st.columns(3)
-                _new_title = _ecols3[0].text_input("Título do quadro", value="", key=f"eo_title_{_edit_id}", help="Deixe vazio para manter o título atual.")
+                _new_title = _ecols3[0].text_input("Título do quadro", value=_obj.get("title") or "", key=f"eo_title_{_edit_id}", help="É o título gravado no quadro.")
                 _new_text = _ecols3[1].text_input("Texto escrito na peça", value=_obj.get("text") or "", key=f"eo_text_{_edit_id}", help="Vale para caixa de texto, botão e forma.")
                 _new_label = _ecols3[2].text_input("Nome do grupo", value=_obj["label"] if _obj["type"] == "visualGroup" else "", key=f"eo_label_{_edit_id}", help="Só para grupo: é o nome que aparece na lista.")
                 _ecols4 = st.columns(4)
-                def _hex(value, fallback):
-                    return value if isinstance(value, str) and len(value) == 7 and value.startswith("#") else fallback
                 _new_bg = _ecols4[0].color_picker("Cor de fundo", value=_hex(_obj.get("background"), "#151A2D"), key=f"eo_bg_{_edit_id}")
                 _new_border = _ecols4[1].color_picker("Cor da borda", value=_hex(_obj.get("border"), "#00F0FF"), key=f"eo_border_{_edit_id}")
                 _new_title_color = _ecols4[2].color_picker("Cor do título", value=_hex(_obj.get("title_color"), "#FFFFFF"), key=f"eo_tcolor_{_edit_id}")
-                _new_fill = _ecols4[3].color_picker("Cor de dentro da forma", value="#151A2D", key=f"eo_fill_{_edit_id}")
+                _new_fill = _ecols4[3].color_picker("Cor de dentro da forma", value=_hex(_obj.get("fill"), "#151A2D"), key=f"eo_fill_{_edit_id}")
                 _new_hidden = st.checkbox(
                     "Começa escondida (para aparecer quando clicar num botão)",
                     value=bool(_obj.get("is_hidden")), key=f"eo_hidden_{_edit_id}",
@@ -2730,34 +2815,73 @@ with tab_objetos:
                 _bcols = st.columns(3)
                 if _bcols[0].button("Salvar esta peça", type="primary", key="save_object"):
                     try:
-                        _msg = edit_object(report_dir, page_id, _edit_id, {
-                            "x": _new_x, "y": _new_y, "width": _new_w, "height": _new_h,
-                            "z": int(_new_z), "tabOrder": int(_new_tab),
-                            "is_hidden": _new_hidden,
-                            "parent_group": _new_parent,
-                            "title": _new_title or None,
-                            "text": _new_text if _obj["type"] in ("textbox", "actionButton", "basicShape", "shape") else None,
-                            "label": _new_label or None,
-                            "background": _new_bg, "border": _new_border,
-                            "title_color": _new_title_color, "fill": _new_fill,
-                            "action_type": _new_action_type,
-                            "action_target": _new_action_target,
-                        })
-                        _show_success(_msg + _backup_first())
+                        # Só o que mudou vai para o arquivo: salvar
+                        # sem tocar não pode pintar cor padrão, ligar
+                        # título, apagar ação nem reformatar texto.
+                        _changes: dict = {"is_hidden": _new_hidden}
+                        for _field, _value in (
+                            ("x", _new_x), ("y", _new_y),
+                            ("width", _new_w), ("height", _new_h),
+                        ):
+                            if float(_opos.get(_field) or 0) != float(_value):
+                                _changes[_field] = _value
+                        if _opos.get("z") is None:
+                            if int(_new_z):
+                                _changes["z"] = int(_new_z)
+                        elif int(_opos["z"]) != int(_new_z):
+                            _changes["z"] = int(_new_z)
+                        if _opos.get("tabOrder") is None:
+                            if int(_new_tab):
+                                _changes["tabOrder"] = int(_new_tab)
+                        elif int(_opos["tabOrder"]) != int(_new_tab):
+                            _changes["tabOrder"] = int(_new_tab)
+                        if (_obj.get("parent_group") or "") != (_new_parent or ""):
+                            _changes["parent_group"] = _new_parent
+                        if _new_title != (_obj.get("title") or ""):
+                            _changes["title"] = _new_title
+                        if _obj["type"] in ("textbox", "actionButton", "basicShape", "shape") \
+                                and _new_text != (_obj.get("text") or ""):
+                            _changes["text"] = _new_text
+                        if _obj["type"] == "visualGroup" and _new_label \
+                                and _new_label != _obj["label"]:
+                            _changes["label"] = _new_label
+                        for _field, _picked, _current, _fallback in (
+                            ("background", _new_bg, _obj.get("background"), "#151A2D"),
+                            ("border", _new_border, _obj.get("border"), "#00F0FF"),
+                            ("title_color", _new_title_color, _obj.get("title_color"), "#FFFFFF"),
+                            ("fill", _new_fill, _obj.get("fill"), "#151A2D"),
+                        ):
+                            # Cor do tema não tem hex lido: o seletor
+                            # mostra um padrão; só grava se a pessoa
+                            # escolher outra cor de verdade.
+                            if _picked.casefold() != _hex(_current, _fallback).casefold():
+                                _changes[_field] = _picked
+                        _cur_type = _action.get("type") or ""
+                        if _cur_type in _action_types and (
+                            _new_action_type != _cur_type
+                            or (_new_action_type and _new_action_target != _current_target)
+                        ):
+                            _changes["action_type"] = _new_action_type
+                            _changes["action_target"] = _new_action_target
+                        _backup_note = _backup_first()
+                        _msg = edit_object(report_dir, page_id, _edit_id, _changes)
+                        _show_success(_msg + _backup_note)
                         st.rerun()
                     except (OSError, ValueError) as error:
                         _show_problem("Não deu para salvar esta peça", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
                 if _bcols[1].button("Fazer uma cópia", key="duplicate_object"):
                     try:
+                        _backup_note = _backup_first()
                         _new_id = duplicate_object(report_dir, page_id, _edit_id)
-                        _show_success("Cópia feita. Ela nasceu perto da original; arraste para onde quiser." + _backup_first())
+                        _show_success("Cópia feita. Ela nasceu perto da original; arraste para onde quiser." + _backup_note)
                         st.rerun()
                     except (OSError, ValueError) as error:
                         _show_problem("Não deu para duplicar", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
                 if _bcols[2].button("Excluir esta peça", key="delete_object"):
                     try:
+                        _backup_note = _backup_first()
                         _msg = delete_object(report_dir, page_id, _edit_id)
-                        _show_success(_msg + _backup_first())
+                        _show_success(_msg + _backup_note)
                         st.rerun()
                     except (OSError, ValueError) as error:
                         _show_problem("Não deu para excluir", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
@@ -2812,13 +2936,14 @@ with tab_objetos:
             )
             if st.button("Criar nesta página", type="primary", key="create_component"):
                 try:
+                    _backup_note = _backup_first()
                     _created = create_object(
                         report_dir, page_id, _create_kind,
                         text=_create_text, resource_name=_create_resource,
                     )
                     st.session_state["flow_component_created"] = True
                     st.session_state["flow_saved_any"] = True
-                    _show_success("Peça criada nesta página. Arraste na aba Arrumar a página para o lugar certo." + _backup_first())
+                    _show_success("Peça criada nesta página. Arraste na aba Arrumar a página para o lugar certo." + _backup_note)
                     st.rerun()
                 except (OSError, ValueError) as error:
                     _show_problem("Não deu para criar esta peça", error, "Confira a página, feche o Power BI Desktop se estiver aberto e tente de novo. Se repetir, volte à cópia de segurança.")
@@ -2834,6 +2959,7 @@ with tab_objetos:
             )
             _svg_page_options = [pg["id"] for pg in _inventory["pages"]]
             _svg_page_names = {pg["id"]: pg["name"] for pg in _inventory["pages"]}
+            _sync_widget("svg_page", page_id)
             _svg_page = _svg_cols[1].selectbox(
                 "Página onde entra",
                 options=_svg_page_options,
@@ -3163,6 +3289,11 @@ with tab_objetos:
                         _bm_by_id = {bm["id"]: bm for bm in _inventory["bookmarks"]}
                         _edit_bm = st.selectbox("Jeito para editar", options=_bm_ids,
                             format_func=lambda value: _bm_by_id[value]["label"], key="edit_bookmark_id")
+                        _sync_widget(f"bm_label_{_edit_bm}", _bm_by_id[_edit_bm]["label"])
+                        _sync_widget(
+                            f"bm_data_{_edit_bm}",
+                            bool((_bm_by_id[_edit_bm].get("options") or {}).get("suppressData")),
+                        )
                         _bm_label = st.text_input("Nome deste jeito",
                             value=_bm_by_id[_edit_bm]["label"], key=f"bm_label_{_edit_bm}")
                         _bm_options = _bm_by_id[_edit_bm].get("options") or {}
@@ -3171,16 +3302,18 @@ with tab_objetos:
                         _bm_cols = st.columns(2)
                         if _bm_cols[0].button("Salvar", key="save_bookmark"):
                             try:
+                                _backup_note = _backup_first()
                                 _msg = edit_bookmark(report_dir, _edit_bm, {
                                     "label": _bm_label, "suppressData": _bm_data_off,
                                 })
-                                _show_success(_msg + _backup_first()); st.rerun()
+                                _show_success(_msg + _backup_note); st.rerun()
                             except (OSError, ValueError) as error:
                                 _show_problem("Não deu para concluir", error, "Confira o que você escolheu e tente de novo. Nada foi gravado.")
                         if _bm_cols[1].button("Excluir este jeito", key="delete_bookmark"):
                             try:
+                                _backup_note = _backup_first()
                                 _msg = delete_bookmark(report_dir, _edit_bm)
-                                _show_success(_msg + _backup_first()); st.rerun()
+                                _show_success(_msg + _backup_note); st.rerun()
                             except (OSError, ValueError) as error:
                                 _show_problem("Não deu para concluir", error, "Confira o que você escolheu e tente de novo. Nada foi gravado.")
                 else:
@@ -3189,13 +3322,31 @@ with tab_objetos:
                     value="", key="new_bookmark_name")
                 if st.button("Guardar do jeito que a página está agora", key="create_bookmark"):
                     try:
+                        _backup_note = _backup_first()
                         _created_bm = create_bookmark(report_dir, page_id, _new_bm_name)
-                        _show_success("Guardado. Agora dá para ligar um botão a esse jeito." + _backup_first())
+                        _show_success("Guardado. Agora dá para ligar um botão a esse jeito." + _backup_note)
                         st.rerun()
                     except (OSError, ValueError) as error:
                         _show_problem("Não deu para concluir", error, "Confira o que você escolheu e tente de novo. Nada foi gravado.")
 
                 st.markdown("**Esta página**")
+                _inv_page = next(
+                    (pg for pg in _inventory["pages"] if pg["id"] == page_id), {}
+                )
+                _page_bg_current = _inv_page.get("background")
+                _sync_widget(f"page_name_{page_id}", page["name"])
+                _sync_widget(f"page_w_{page_id}", int(page_width))
+                _sync_widget(f"page_h_{page_id}", int(page_height))
+                _sync_widget(
+                    f"page_bg_{page_id}",
+                    _page_bg_current
+                    if isinstance(_page_bg_current, str) and len(_page_bg_current) == 7
+                    else "#090B14",
+                )
+                _sync_widget(
+                    f"page_hidden_{page_id}",
+                    page.get("visibility") in ("HiddenInViewMode", "Hidden"),
+                )
                 _pcols = st.columns(4)
                 _page_name = _pcols[0].text_input("Nome da página", value=page["name"], key=f"page_name_{page_id}")
                 _page_w = _pcols[1].number_input("Largura", min_value=100, value=int(page_width), key=f"page_w_{page_id}")
@@ -3212,17 +3363,24 @@ with tab_objetos:
                     value=int(next((pg["order"] for pg in _inventory["pages"] if pg["id"] == page_id), 0)),
                     key=f"page_order_{page_id}")
                 _page_hidden = _pcols2[2].checkbox("Esconder esta página de quem lê",
-                    value=page.get("visibility") == "Hidden", key=f"page_hidden_{page_id}")
+                    value=page.get("visibility") in ("HiddenInViewMode", "Hidden"), key=f"page_hidden_{page_id}")
                 if st.button("Salvar esta página", key="save_page"):
                     try:
-                        _msg = edit_page(report_dir, page_id, {
+                        _backup_note = _backup_first()
+                        _page_changes = {
                             "name": _page_name, "width": int(_page_w), "height": int(_page_h),
                             "display_option": _page_display,
-                            "visibility": "Hidden" if _page_hidden else "",
-                            "background_color": _page_bg,
+                            "visibility": "HiddenInViewMode" if _page_hidden else "",
                             "order": int(_page_order),
-                        })
-                        _show_success(_msg + _backup_first()); st.rerun()
+                        }
+                        # Fundo só grava se a cor escolhida for
+                        # diferente da que já está na página.
+                        if _page_bg.casefold() != (
+                            _page_bg_current or "#090B14"
+                        ).casefold():
+                            _page_changes["background_color"] = _page_bg
+                        _msg = edit_page(report_dir, page_id, _page_changes)
+                        _show_success(_msg + _backup_note); st.rerun()
                     except (OSError, ValueError) as error:
                         _show_problem("Não deu para concluir", error, "Confira o que você escolheu e tente de novo. Nada foi gravado.")
 
