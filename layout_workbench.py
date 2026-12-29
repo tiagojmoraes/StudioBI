@@ -1888,6 +1888,8 @@ FONT_STACKS = {
 
 
 def _font_stack(name: str) -> str:
+    if "," in name:  # já é a pilha completa
+        return name
     return FONT_STACKS.get(name, f"'{name}', helvetica, arial, sans-serif")
 
 
@@ -2010,13 +2012,56 @@ def _element_styles(palette: dict[str, Any], accent_color: str) -> dict[str, Any
                 "bold": True,
             }
         ],
+        # Opções da lista aberta: cada opção é um botão com
+        # estado (normal/selecionada/passar o mouse) e quem manda
+        # nela é value/background/outline COM $id do estado.
+        # Entrada única sem $id o BI não aplica nas opções: a
+        # lista abria serifada, enorme e truncada mesmo com a
+        # fonte certa gravada. 11pt cabe nome inteiro na largura
+        # real do filtro (239px: "Planta Araraquara" ~120px).
         "value": [
             {
+                "$id": state,
                 "show": True,
-                "fontColor": _solid(fg),
+                "fontColor": _solid(
+                    on_accent if state == "selection:selected" else fg
+                ),
                 "fontSize": 11,
-                "fontFamily": "Segoe UI",
+                "fontFamily": (
+                    "Segoe UI Semibold"
+                    if state == "selection:selected" else "Segoe UI"
+                ),
+                "bold": state == "selection:selected",
+                "textWrap": False,
             }
+            for state in (
+                "default", "selection:unselected",
+                "selection:selected", "interaction:hover",
+            )
+        ],
+        # Fundo de cada opção (mesmo card do fundo do quadro no
+        # tema: a entrada sem $id é o quadro, as com $id são as
+        # opções). Selecionada na cor de impacto, igual à pílula.
+        "background": [
+            *container["background"],
+            *[
+                {
+                    "$id": state,
+                    "show": True,
+                    "color": _solid(
+                        accent_color
+                        if state == "selection:selected"
+                        else border_color
+                        if state == "interaction:hover"
+                        else surface
+                    ),
+                    "transparency": 0,
+                }
+                for state in (
+                    "default", "selection:unselected",
+                    "selection:selected", "interaction:hover",
+                )
+            ],
         ],
         "search": [
             {
@@ -2062,28 +2107,30 @@ def _element_styles(palette: dict[str, Any], accent_color: str) -> dict[str, Any
                 "accentBarColor": _solid(accent_color),
             }
         ],
+        # dropdownButton não tem borderShow/borderColor no
+        # esquema; gravar seria propriedade recusada.
         "dropdownButton": [
             {
                 "backgroundShow": True,
                 "backgroundColor": _solid(surface),
-                "borderShow": True,
-                "borderColor": _solid(border_color),
                 "cornerRadius": radius,
                 "iconColor": _solid(accent_color),
             }
         ],
+        # Caixa da lista aberta: fundo, borda e respiro interno.
+        # Sem respiro as opções encostam na borda da caixa.
         "dropdownMenu": [
             {
                 "backgroundShow": True,
                 "backgroundColor": _solid(surface),
+                "backgroundTransparency": 0,
                 "borderShow": True,
                 "borderColor": _solid(border_color),
+                "borderTransparency": 0,
                 "borderWidth": 1,
                 "cornerRadius": radius,
+                "paddingUniform": 6,
             }
-        ],
-        "divider": [
-            {"show": True, "color": _solid(border_color), "width": 1}
         ],
         "accentBar": [
             {
@@ -2093,8 +2140,24 @@ def _element_styles(palette: dict[str, Any], accent_color: str) -> dict[str, Any
                 "width": 4,
             }
         ],
+        # Contorno de cada opção, por estado: sem isto a lista
+        # abria com caixa preta grossa em volta de cada nome.
         "outline": [
-            {"show": True, "lineColor": _solid(border_color), "weight": 1}
+            {
+                "$id": state,
+                "show": True,
+                "lineColor": _solid(
+                    accent_color
+                    if state in ("selection:selected", "interaction:hover")
+                    else border_color
+                ),
+                "weight": 1,
+                "transparency": 0,
+            }
+            for state in (
+                "default", "selection:unselected",
+                "selection:selected", "interaction:hover",
+            )
         ],
     }
     # Cartão: UM rótulo só (o título do quadro, 10pt) e o número
@@ -2313,7 +2376,7 @@ def _element_styles(palette: dict[str, Any], accent_color: str) -> dict[str, Any
             }
         ],
     }
-    return {
+    styles = {
         "*": {
             "*": {
                 **container,
@@ -2389,6 +2452,7 @@ def _element_styles(palette: dict[str, Any], accent_color: str) -> dict[str, Any
                         "fontColor": _solid(fg),
                         "textSize": 11,
                         "fontFamily": "Segoe UI",
+                        "padding": 6,
                     }
                 ],
                 "general": [
@@ -2452,6 +2516,23 @@ def _element_styles(palette: dict[str, Any], accent_color: str) -> dict[str, Any
             "grid": [{"gridColor": _solid(border_color)}],
         }},
     }
+    # Fonte no tema também vai na pilha completa: nome curto
+    # ("Segoe UI") o BI não casa e cai na serifada — era a lista
+    # do filtro abrindo serifada mesmo com a fonte "certa".
+    def _stack_fonts(node: Any) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in ("fontFamily", "titleFontFamily") \
+                        and isinstance(value, str):
+                    node[key] = _font_stack(value)
+                else:
+                    _stack_fonts(value)
+        elif isinstance(node, list):
+            for item in node:
+                _stack_fonts(item)
+
+    _stack_fonts(styles)
+    return styles
 
 
 def build_theme(palette_key: str, accent_color: str) -> dict[str, Any]:
@@ -2651,7 +2732,16 @@ def _apply_element_objects(
     written = 0
     for card_name, entries in cards.items():
         if card_name in _CONTAINER_CARDS:
-            continue
+            # No filtro, "background" com $id é o fundo de cada
+            # opção da lista, não o fundo do quadro (esse mora em
+            # visualContainerObjects). Pular ele deixava a opção
+            # selecionada sem a cor de impacto.
+            if not (
+                card_name == "background"
+                and visual_type in ("listSlicer", "advancedSlicerVisual")
+            ):
+                continue
+            entries = [e for e in entries if "$id" in e]
         # Mescla no que já existe: selector por categoria e
         # propriedades fora do conceito não podem sumir ao aplicar.
         existing = objects.get(card_name)
@@ -2697,7 +2787,9 @@ def _apply_element_objects(
             merged_props.update(properties)
             base["properties"] = merged_props
             if selector_id is not None:
-                base["selector"] = {"id": selector_id}
+                selector = dict(base.get("selector") or {})
+                selector["id"] = selector_id
+                base["selector"] = selector
             converted.append(base)
         # Entradas além das do conceito (ex.: cor por categoria)
         # ficam como estavam — menos no cartão novo: entrada por
@@ -2705,11 +2797,21 @@ def _apply_element_objects(
         # vence a entrada "default" no BI e era ela que mantinha a
         # faixa azul no topo e a fonte antiga, mesmo com o conceito
         # gravado certo. Aplicar conceito é a cara inteira: sai.
+        # No filtro vale o mesmo para as opções: entrada antiga
+        # sem estado em value/background/outline é a que o BI
+        # lia (serifada, caixa preta); com os estados gravados,
+        # ela sai para não voltar a mandar na lista aberta.
         if not (
-            visual_type == "cardVisual"
-            and card_name in ("value", "label", "accentBar", "divider",
-                              "outline", "fillCustom", "shadowCustom",
-                              "shapeCustomRectangle", "layout", "*")
+            (
+                visual_type == "cardVisual"
+                and card_name in ("value", "label", "accentBar", "divider",
+                                  "outline", "fillCustom", "shadowCustom",
+                                  "shapeCustomRectangle", "layout", "*")
+            )
+            or (
+                visual_type in ("listSlicer", "advancedSlicerVisual")
+                and card_name in ("value", "background", "outline")
+            )
         ):
             converted.extend(
                 entry for index, entry in enumerate(existing)
