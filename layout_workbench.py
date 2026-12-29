@@ -2360,9 +2360,11 @@ def _element_styles(palette: dict[str, Any], accent_color: str) -> dict[str, Any
         },
         # Imagem/SVG transparente: sem este estilo o "*" acima
         # pinta fundo branco atrás de logo/desenho transparente.
+        # border não tem transparency no esquema do tema
+        # (só show/color/width/radius); fundo tem.
         "image": {"*": {
             "background": [{"show": False, "transparency": 100}],
-            "border": [{"show": False, "transparency": 100}],
+            "border": [{"show": False}],
             "title": [{"show": False}],
             "visualHeader": [{"show": False}],
         }},
@@ -2760,11 +2762,15 @@ def _apply_visual_formatting(
                 if not isinstance(container, dict):
                     container = {}
                     visual_obj["visualContainerObjects"] = container
-                for card in ("background", "border"):
-                    container[card] = [{"properties": {
-                        "show": _literal("false"),
-                        "transparency": _literal("100D"),
-                    }}]
+                # background aceita transparency; border não
+                # (esquema PBIR: show/color/width/radius).
+                container["background"] = [{"properties": {
+                    "show": _literal("false"),
+                    "transparency": _literal("100D"),
+                }}]
+                container["border"] = [{"properties": {
+                    "show": _literal("false"),
+                }}]
                 objects = visual_obj.setdefault("objects", {})
                 if not isinstance(objects, dict):
                     objects = {}

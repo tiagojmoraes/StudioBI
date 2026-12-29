@@ -91,7 +91,31 @@ def _read_json(path: Path) -> dict[str, Any]:
     return data
 
 
+def _strip_invalid_border_transparency(node: Any, in_scope: bool = False) -> None:
+    """Tira transparency da borda, que o esquema PBIR não aceita.
+
+    border só aceita show/color/width/radius (visual.json e tema);
+    transparency ali faz o Desktop recusar o arquivo. JSON antigo
+    importado de volta não pode reintroduzir a propriedade.
+    """
+    if isinstance(node, dict):
+        for key, value in node.items():
+            scoped = in_scope or key in ("visualContainerObjects", "visualStyles")
+            if key == "border" and scoped and isinstance(value, list):
+                for entry in value:
+                    if isinstance(entry, dict):
+                        entry.pop("transparency", None)
+                        props = entry.get("properties")
+                        if isinstance(props, dict):
+                            props.pop("transparency", None)
+            _strip_invalid_border_transparency(value, scoped)
+    elif isinstance(node, list):
+        for item in node:
+            _strip_invalid_border_transparency(item, in_scope)
+
+
 def _write_json(path: Path, data: dict[str, Any]) -> None:
+    _strip_invalid_border_transparency(data)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
@@ -144,15 +168,16 @@ def _transparent_image(visual: dict[str, Any]) -> None:
     if not isinstance(container, dict):
         container = {}
         visual["visualContainerObjects"] = container
-    # Fundo/borda do quadro: desligados e transparentes, sem cor
-    # gravada que o BI possa pintar por cima do degradê.
+    # Fundo do quadro desligado e transparente; borda só desligada.
+    # Esquema PBIR: background aceita show/color/transparency, mas
+    # border só aceita show/color/width/radius — transparency na
+    # borda faz o Desktop recusar o visual.json inteiro.
     container["background"] = [{"properties": {
         "show": _literal("false"),
         "transparency": _literal("100D"),
     }}]
     container["border"] = [{"properties": {
         "show": _literal("false"),
-        "transparency": _literal("100D"),
     }}]
 
 
