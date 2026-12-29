@@ -106,6 +106,10 @@ def _concept(
     number_font: str = "Segoe UI Bold",
     radius: int = 14,
     apoio: tuple[str, str] | None = None,
+    note: str | None = None,
+    accent_color: str | None = None,
+    legend_color: str | None = None,
+    on_principal: str | None = None,
     glass: bool = False,
     surface_transparency: int = 0,
     border_width: int = 2,
@@ -127,7 +131,15 @@ def _concept(
         "apoio": (
             {"name": apoio[0], "color": apoio[1]} if apoio else None
         ),
-        "accent": impacto[1],
+        "note": note,
+        # Normalmente o destaque é o impacto (10%). No JBT o azul
+        # predomina nos 60% e também assina o destaque nos quadros
+        # claros; o grafite dos 10% fica no texto e no detalhe.
+        "accent": accent_color or impacto[1],
+        "legend_color": legend_color,
+        # Texto/chamada sobre o fundo principal (60%): no JBT o
+        # fundo é azul, então a chamada vai clara para ler.
+        "on_principal": on_principal,
         "colors": colors,
         "background": principal[1],
         "surface": surface,
@@ -152,6 +164,44 @@ def _concept(
 
 
 CONCEPTS: dict[str, dict[str, Any]] = {
+    # Padrão JBT (hoje JBT Marel), paleta pesquisada na internet:
+    # azul vivo liderando, branco e grafite, cara corporativa limpa
+    # e espaçosa. Não há hex oficial publicado pela empresa; os
+    # tons são interpretação pública da marca. O amarelo da marca
+    # antiga entra só como apoio pequeno, no fim da lista de cores.
+    # Pedido do Tiago: azul a 60%, e o azul da empresa de verdade.
+    # O fundo predominante é o azul vivo publicado da marca,
+    # #145BFF, sem trocar por azul-marinho inventado. Os quadros
+    # brancos por cima são os 30% para leitura, e o grafite (10)
+    # fica no texto corrido e no detalhe. Os tons de apoio das
+    # séries derivam do #145BFF, clareando o mesmo azul.
+    "jbt": _concept(
+        "JBT",
+        "Azul vivo da empresa predominando, quadros brancos por "
+        "cima e grafite só no texto. Tons da marca atual, sem hex "
+        "oficial publicado.",
+        ("Azul Vivo JBT", "#145BFF"),
+        ("Branco", "#FFFFFF"),
+        ("Grafite", "#333333"),
+        apoio=("Amarelo da marca antiga", "#FFC400"),
+        note="Tons da marca atual; sem hex oficial publicado.",
+        accent_color="#145BFF",
+        legend_color="#145BFF",
+        on_principal="#FFFFFF",
+        surface="#FFFFFF",
+        foreground="#FFFFFF",
+        card_foreground="#333333",
+        muted="#DCE8FF",
+        card_muted="#666666",
+        header="#145BFF",
+        secondary="#FFFFFF",
+        colors=["#145BFF", "#6FA8FF", "#3871FF", "#A8C2FF",
+                "#333333", "#7A8699", "#FFC400", "#C7CEDA"],
+        title_color="#145BFF",
+        border_color="#B9D2FF",
+        radius=12,
+        border_width=1,
+    ),
     # Inspirado no dashboard do vídeo (V35): lavanda claríssima,
     # cartões de vidro, menu/painel azul-marinho, anéis coloridos.
     "v35_vidro": _concept(
@@ -1468,6 +1518,7 @@ def _element_styles(palette: dict[str, Any], accent_color: str) -> dict[str, Any
     surface = palette["surface"]
     principal = palette["background"]
     title_color = palette.get("title_color", accent_color)
+    legend_color = palette.get("legend_color") or fg
     border_color = palette.get("border_color", accent_color)
     title_font = palette.get("title_font", "Segoe UI Semibold")
     number_font = palette.get("number_font", "Segoe UI Bold")
@@ -1529,7 +1580,7 @@ def _element_styles(palette: dict[str, Any], accent_color: str) -> dict[str, Any
             {
                 "show": True,
                 "position": "Bottom",
-                "labelColor": _solid(fg),
+                "labelColor": _solid(legend_color),
                 "fontSize": 10,
                 "fontFamily": "Segoe UI",
                 "showTitle": False,
@@ -1704,7 +1755,7 @@ def _element_styles(palette: dict[str, Any], accent_color: str) -> dict[str, Any
             {
                 "show": True,
                 "position": "Right",
-                "labelColor": _solid(fg),
+                "labelColor": _solid(legend_color),
                 "fontSize": 10,
                 "fontFamily": "Segoe UI",
                 "showTitle": False,

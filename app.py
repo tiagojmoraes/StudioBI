@@ -802,7 +802,12 @@ def _concept_card_html(key: str, selected: bool) -> str:
         f'<strong>{part["pct"]}%</strong></div>'
         for part in (p, s, i)
     )
-    outline = f'3px solid {i["color"]}' if selected else "1px solid rgba(128,128,128,.35)"
+    outline = f'3px solid {c["accent"]}' if selected else "1px solid rgba(128,128,128,.35)"
+    note_html = (
+        f'<div style="color:{c["muted"]};font-size:.68rem;'
+        f'line-height:1.35;margin-top:.55rem">{_esc(c["note"])}</div>'
+        if c.get("note") else ""
+    )
     glass_extra = ""
     if c.get("glass"):
         glass_extra = f"""
@@ -853,9 +858,10 @@ margin-top:22px">DEPARTAMENTOS</div>
             font-size:1.28rem;font-weight:700;line-height:1.15;white-space:nowrap">R$ 4,82 mi</div>
           <div style="flex:1;display:flex;align-items:flex-end;gap:5px;height:38px">{bars}</div>
         </div>
-        <div style="width:64px;height:5px;border-radius:999px;background:{i['color']};
+        <div style="width:64px;height:5px;border-radius:999px;background:{c['accent']};
           margin-top:.45rem"></div>
       </div>
+      {note_html}
       {glass_extra}
     </div>
     """
@@ -870,7 +876,7 @@ def _mini_viz_html(concept: dict[str, Any], visual: dict[str, Any], index: int) 
     (1ª dataColor), eixo e grade discretos, rótulo de dados.
     """
     colors = concept["colors"]
-    accent = concept["impacto"]["color"]
+    accent = concept["accent"]
     vtype = str(visual.get("type", ""))
     if "Slicer" in vtype or visual.get("category") == "filter":
         # texto legível sobre o impacto, mesma regra do tema gravado
@@ -911,7 +917,7 @@ def _mini_viz_html(concept: dict[str, Any], visual: dict[str, Any], index: int) 
         )
         legend = "".join(
             f'<div style="display:flex;align-items:center;gap:.35rem;'
-            f'font-size:.62rem;color:{concept["card_foreground"]}">'
+            f'font-size:.62rem;color:{concept.get("legend_color") or concept["card_foreground"]}">'
             f'<span style="width:.55rem;height:.55rem;border-radius:.18rem;'
             f'background:{colors[j % len(colors)]};flex:none"></span>'
             f'Categoria {j + 1} · {pct}%</div>'
@@ -1047,12 +1053,12 @@ def _concept_preview_html(
     <div style="background:{c['principal']['color']};border-radius:20px;
       padding:1.4rem 1.6rem 1.2rem;font-family:{_font_stack('Segoe UI')};
       border:1px solid rgba(128,128,128,.35)">
-      <div style="color:{c['impacto']['color']};font-size:.7rem;font-weight:800;
+      <div style="color:{c.get('on_principal') or c['accent']};font-size:.7rem;font-weight:800;
         letter-spacing:.24em">PRÉVIA · {_esc(c['label'].upper())} · 60 30 10</div>
       <div style="color:{c['foreground']};font-family:{title_font};
         font-size:2.3rem;line-height:1.12;margin:.35rem 0 .2rem">{
         'Welcome Back, <em style="font-family:Georgia,serif;color:'
-        + c['impacto']['color'] + '">você</em>'
+        + c['accent'] + '">você</em>'
         if c.get("glass") else _esc(page['name'])}</div>
       <div style="color:{c['muted']};font-size:.92rem;margin-bottom:1rem">
         {_esc(c['tagline'])} Valores de exemplo, só para ver a cara.</div>
