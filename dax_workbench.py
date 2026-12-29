@@ -110,7 +110,7 @@ def build_count_up_dax(
     color: str = "#14245A",
     label_color: str = "#7C86AD",
     font_size: int = 46,
-    font_family: str = "Segoe UI",
+    font_family: str = "Segoe UI, Arial, sans-serif",
 ) -> str:
     """Texto completo da medida, pronto para colar no Power BI Desktop."""
     frames = 24  # quadros 0..24, como na técnica original
@@ -130,6 +130,8 @@ def build_count_up_dax(
 -- Número contando do zero até o valor, gerado pelo StudioBI.
 -- Técnica: SVG quadro a quadro (ChartCraft). O último quadro é o
 -- padrão, então print/exportação mostra o valor final, nunca zero.
+-- Fundo do SVG transparente (sem retângulo): o número mora sobre
+-- o cartão/degradê, sem caixa própria.
 -- Depois de colar: selecione a medida e, em Ferramentas de medida,
 -- ponha Categoria de dados = URL da imagem. Arraste para um cartão.
 VAR _final = {measure_ref}

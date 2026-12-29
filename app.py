@@ -1544,8 +1544,8 @@ def _count_up_preview_html(
     final, mode = examples.get(fmt, examples["mimil"])
     safe_label = _esc(label)
     return f"""
-    <div style="font-family:'Segoe UI',system-ui,sans-serif;background:{surface};
-      border:1.5px solid rgba(120,130,180,.35);border-radius:20px;
+    <div style="font-family:'Segoe UI',system-ui,sans-serif;background:transparent;
+      border:1.5px dashed rgba(120,130,180,.35);border-radius:20px;
       padding:26px 20px 20px;text-align:center;max-width:420px;margin:0 auto">
       <div id="countup-value" style="color:{color};font-size:{font_size}px;
         font-weight:650;font-variant-numeric:tabular-nums;line-height:1.1">0</div>

@@ -1871,6 +1871,28 @@ def _literal_color(color: str) -> dict[str, Any]:
     return {"solid": {"color": _literal(f"'{color}'")}}
 
 
+# Fonte do jeito que o Power BI grava: pilha completa com reserva
+# sem serifa. Só "Segoe UI Bold" (nome curto) o Desktop não casa com
+# a fonte e cai na serifada padrão — era o número serifado do cartão.
+FONT_STACKS = {
+    "Segoe UI": "'Segoe UI', wf_segoe-ui_normal, helvetica, arial, sans-serif",
+    "Segoe UI Bold": "'Segoe UI', wf_segoe-ui_normal, helvetica, arial, sans-serif",
+    "Segoe UI Semibold": (
+        "'Segoe UI Semibold', wf_segoe-ui_semibold, helvetica, arial, sans-serif"
+    ),
+    "Segoe UI Light": "'Segoe UI Light', wf_segoe-ui_light, helvetica, arial, sans-serif",
+}
+
+
+def _font_stack(name: str) -> str:
+    return FONT_STACKS.get(name, f"'{name}', helvetica, arial, sans-serif")
+
+
+def _literal_font(name: str) -> dict[str, Any]:
+    stack = _font_stack(name)
+    return _literal("'" + stack.replace("'", "''") + "'")
+
+
 def _on_color(color: str) -> str:
     """Texto legível sobre a cor de impacto (claro ou escuro)."""
     r, g, b = (int(color[i:i + 2], 16) / 255 for i in (1, 3, 5))
@@ -2628,7 +2650,11 @@ def _apply_element_objects(
             entry = dict(entry)
             selector_id = entry.pop("$id", None)
             properties = {
-                key: _theme_value_to_literal(value)
+                key: (
+                    _literal_font(value)
+                    if key == "fontFamily" and isinstance(value, str)
+                    else _theme_value_to_literal(value)
+                )
                 for key, value in entry.items()
             }
             written += len(properties)
@@ -2769,6 +2795,12 @@ def _apply_visual_formatting(
                     side: _literal(f"{value}D")
                     for side, value in CARD_CONTAINER_PADDING.items()
                 })
+            if is_card and not has_title:
+                # Título sem texto ligado só ocupa respiro e o
+                # rótulo interno desligado some com o nome do
+                # número. Sem texto, título desliga e o rótulo
+                # interno (ligado em _apply_element_objects) nomeia.
+                _merge_card("title", {"show": _literal("false")})
             if has_title and is_card:
                 # No cartão o título É o rótulo da prévia: pequeno,
                 # sem serifa herdada, inteiro numa linha, ligado.
@@ -2778,7 +2810,7 @@ def _apply_visual_formatting(
                         palette.get("card_muted", palette["muted"])
                     ),
                     "fontSize": _literal("10D"),
-                    "fontFamily": _literal("'Segoe UI Semibold'"),
+                    "fontFamily": _literal_font("Segoe UI Semibold"),
                     "alignment": _literal("'left'"),
                     "titleWrap": _literal("false"),
                 })
@@ -2786,8 +2818,8 @@ def _apply_visual_formatting(
                 _merge_card("title", {
                     "fontColor": _literal_color(title_color),
                     "fontSize": _literal("13D"),
-                    "fontFamily": _literal(
-                        f"'{palette.get('title_font', 'Segoe UI Semibold')}'"
+                    "fontFamily": _literal_font(
+                        palette.get("title_font", "Segoe UI Semibold")
                     ),
                 })
             # Todos os elementos do tipo (filtro, cartão, pizza,
