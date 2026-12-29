@@ -965,10 +965,10 @@ def _mini_viz_html(concept: dict[str, Any], visual: dict[str, Any], index: int) 
         # segundo rótulo nem faixa embaixo que o BI não desenha.
         values = ("42,10 Mi", "4,35 Mi", "78,40 Mil", "6,80 Mil")
         return (
-            f'<div style="border-left:4px solid {accent};padding-left:.55rem;'
+            f'<div style="border-left:4px solid {accent};padding-left:8px;'
             f'margin-top:.3rem;color:{concept["card_foreground"]};'
             f'font-family:{_font_stack(concept.get("number_font", "Segoe UI Bold"))};'
-            f'font-size:clamp(.95rem,1.7vw,1.45rem);font-weight:700;'
+            f'font-size:clamp(.95rem,1.7vw,1.45rem);font-weight:700;line-height:1.12;'
             f'white-space:nowrap;overflow:hidden">'
             f'{values[index % len(values)]}</div>'
         )

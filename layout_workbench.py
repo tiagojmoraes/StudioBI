@@ -840,18 +840,46 @@ def _page_background(
 CARD_TYPES = {"cardVisual", "card", "multiRowCard", "kpi", "gauge"}
 
 
+# Respiro do cartão de número, gravado explicitamente (tema +
+# visual.json) para o BI não somar os padrões dele em camadas —
+# desde nov/2025 o padding padrão do cartão novo é 12px e ele
+# soma com o padding do contêiner e o cellPadding do layout.
+# Conta do cartão de 220x88 do Tiago, de cima para baixo:
+#   padding do contêiner 4 + título 10pt (linha de 16px)
+#   + respiro 4 + padding do cartão 8 + linha do número
+#   + padding do cartão 8 + padding do contêiner 4 = 44 + número
+# Na largura: contêiner 12+12 + cartão 8+8 + barrinha 4 + vão 8
+# = 52px que não são número. A prévia desenha com estes mesmos
+# números (layout_canvas.py); mudar aqui exige mudar lá.
+CARD_CONTAINER_PADDING = {"top": 4, "bottom": 4, "left": 12, "right": 12}
+CARD_PADDING_UNIFORM = 8
+CARD_ACCENT_WIDTH = 4
+CARD_ACCENT_GAP = 8
+CARD_TITLE_LINE = 16  # 10pt em Segoe, linha de 1.2
+CARD_TITLE_GAP = 4
+
+
 def _card_value_size(width: float, height: float) -> int:
     """Tamanho (pt) do número que CABE no cartão, sem truncar.
 
-    O Power BI não encolhe o número sozinho: fonte fixa de 32pt num
-    cartão de ~220x88 empilha título + barrinha + rótulo + valor,
-    corta o rótulo no topo e trunca o valor com reticências. A
-    prévia encolhia e saía bonitinha; o BI, não. A conta reserva o
-    rótulo de cima e o respiro, e mede a largura de um valor com
-    unidade ("890,00 Mil", 10 caracteres) em Segoe negrito.
+    O Power BI não encolhe o número sozinho. A conta usa o respiro
+    gravado acima e mede a largura do valor mais comprido que a
+    unidade automática produz ("890,00 Mil", 10 caracteres) em
+    Segoe negrito (~0,52em por caractere). Cartão de 220x88:
+    altura libera (88-44)/1,49 = 29pt, largura libera
+    (220-52)/6,93 = 24pt — manda a largura, grava 24pt e
+    "59,71 Mi" (8 caracteres) ocupa ~133 dos 168px úteis.
     """
-    by_height = (height - 36) / (1.333 * 1.12)
-    by_width = (width - 40) / (10 * 0.52 * 1.333)
+    chrome_height = (
+        CARD_CONTAINER_PADDING["top"] + CARD_TITLE_LINE + CARD_TITLE_GAP
+        + 2 * CARD_PADDING_UNIFORM + CARD_CONTAINER_PADDING["bottom"]
+    )
+    chrome_width = (
+        CARD_CONTAINER_PADDING["left"] + CARD_CONTAINER_PADDING["right"]
+        + 2 * CARD_PADDING_UNIFORM + CARD_ACCENT_WIDTH + CARD_ACCENT_GAP
+    )
+    by_height = (height - chrome_height) / (1.333 * 1.12)
+    by_width = (width - chrome_width) / (10 * 0.52 * 1.333)
     return max(12, min(32, int(min(by_height, by_width))))
 
 
@@ -2069,10 +2097,48 @@ def _element_styles(palette: dict[str, Any], accent_color: str) -> dict[str, Any
     card = {
         **container,
         "title": card_title,
+        # Respiro explícito: sem isto o BI soma padding do
+        # contêiner + padding padrão do cartão (12px) + cellPadding
+        # e o número perde largura até truncar, mesmo com a fonte
+        # certa. "*" é o card do paddingUniform no tema oficial.
+        "*": [
+            {"$id": "default", "paddingUniform": CARD_PADDING_UNIFORM},
+        ],
+        "layout": [
+            {"cellPadding": 0},
+        ],
+        # FORMA numa camada só: quem desenha a caixa é o contêiner
+        # (fundo, borda e canto gravados no quadro, igual à prévia).
+        # O tile interno do cartão novo tem forma/preenchimento/
+        # contorno/sombra próprios — sem desligar, o BI desenha uma
+        # segunda caixa dentro da primeira, com canto e borda
+        # diferentes dos da prévia. Aqui o tile fica transparente,
+        # sem contorno e sem sombra, com o mesmo canto do quadro.
+        "shapeCustomRectangle": [
+            {
+                "$id": "default",
+                "tileShape": "rectangleRounded",
+                "rectangleRoundedCurve": radius,
+            },
+        ],
+        "fillCustom": [
+            {"show": False},
+            {
+                "$id": "default",
+                "show": False,
+                "fillColor": _solid(surface),
+                "transparency": 100,
+            },
+        ],
+        "shadowCustom": [
+            {"show": False},
+            {"$id": "default", "show": False},
+        ],
         "value": [
             {"show": True},
             {
                 "$id": "default",
+                "show": True,
                 "fontSize": 28,
                 "fontFamily": number_font,
                 "fontColor": _solid(fg),
@@ -2087,6 +2153,7 @@ def _element_styles(palette: dict[str, Any], accent_color: str) -> dict[str, Any
             {"show": True},
             {
                 "$id": "default",
+                "show": True,
                 "fontSize": 10,
                 "fontFamily": "Segoe UI Semibold",
                 "fontColor": _solid(muted),
@@ -2098,6 +2165,7 @@ def _element_styles(palette: dict[str, Any], accent_color: str) -> dict[str, Any
             {"show": True},
             {
                 "$id": "default",
+                "show": True,
                 "color": _solid(accent_color),
                 "position": "Left",
                 "width": 4,
@@ -2107,14 +2175,18 @@ def _element_styles(palette: dict[str, Any], accent_color: str) -> dict[str, Any
             {"show": False},
             {
                 "$id": "default",
+                "show": False,
                 "color": _solid(accent_color),
                 "width": 1,
             },
         ],
+        # Contorno do tile desligado: a borda da forma é a do
+        # contêiner, uma só, como a prévia desenha.
         "outline": [
-            {"show": True},
+            {"show": False},
             {
                 "$id": "default",
+                "show": False,
                 "lineColor": _solid(border_color),
                 "weight": 1,
             },
@@ -2589,11 +2661,21 @@ def _apply_element_objects(
                 base["selector"] = {"id": selector_id}
             converted.append(base)
         # Entradas além das do conceito (ex.: cor por categoria)
-        # ficam como estavam.
-        converted.extend(
-            entry for index, entry in enumerate(existing)
-            if index not in used
-        )
+        # ficam como estavam — menos no cartão novo: entrada por
+        # medida (selector próprio) de valor/rótulo/barrinha/forma
+        # vence a entrada "default" no BI e era ela que mantinha a
+        # faixa azul no topo e a fonte antiga, mesmo com o conceito
+        # gravado certo. Aplicar conceito é a cara inteira: sai.
+        if not (
+            visual_type == "cardVisual"
+            and card_name in ("value", "label", "accentBar", "divider",
+                              "outline", "fillCustom", "shadowCustom",
+                              "shapeCustomRectangle", "layout", "*")
+        ):
+            converted.extend(
+                entry for index, entry in enumerate(existing)
+                if index not in used
+            )
         objects[card_name] = converted
     return written
 
@@ -2679,6 +2761,14 @@ def _apply_visual_formatting(
                 and bool((existing[0].get("properties") or {}).get("text"))
             )
             is_card = str(visual.get("type", "")) in CARD_TYPES
+            if is_card:
+                # Respiro do contêiner explícito, o mesmo da conta
+                # de _card_value_size e do desenho da prévia. Sem
+                # gravar, o BI usa o padrão dele e a conta fura.
+                _merge_card("padding", {
+                    side: _literal(f"{value}D")
+                    for side, value in CARD_CONTAINER_PADDING.items()
+                })
             if has_title and is_card:
                 # No cartão o título É o rótulo da prévia: pequeno,
                 # sem serifa herdada, inteiro numa linha, ligado.

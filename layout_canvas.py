@@ -67,17 +67,25 @@ _CSS = """
   font-weight: 600; -webkit-line-clamp: 1; line-height: 1.15;
   color: var(--filter-label-color, var(--title, inherit));
 }
-.canvas-object.card { padding-left: 1.05cqw; }
+/* Cartão de número com o respiro gravado no arquivo, em px da
+   página de 1920 (1px = 0,052cqw): contêiner 4/12/4/12, título
+   10pt, respiro 4, padding do cartão 8, barrinha 4 + vão 8.
+   Texto começa em 12+8+4+8 = 32px = 1,667cqw. Mesma conta de
+   _card_value_size em layout_workbench.py. */
+.canvas-object.card {
+  padding: 0.21cqw 0.625cqw 0.21cqw 1.667cqw;
+  border-color: var(--border, #9db8d2);
+}
 .canvas-object.card .canvas-object-label {
   display: flex; align-items: center; gap: .34cqw;
   font-size: var(--card-label-size, 0.69cqw); font-weight: 600;
-  line-height: 1.25; flex: none;
+  line-height: 1.2; flex: none;
   color: var(--card-label-color, var(--title, inherit)); -webkit-line-clamp: 1;
 }
-/* Barrinha de destaque na esquerda, como gravada no BI: não
-   empurra rótulo nem número para baixo. */
+/* Barrinha na esquerda do cartão interno: começa depois do
+   título (4+16+4 = 24px = 1,25cqw), sem empurrar o número. */
 .canvas-card-accent {
-  position: absolute; left: 0; top: 12%; bottom: 12%;
+  position: absolute; left: 1.04cqw; top: 1.25cqw; bottom: 0.21cqw;
   width: var(--accent-width, 0.21cqw); border-radius: 0 .2cqw .2cqw 0;
   background: var(--accent-color, var(--destaque, var(--c1)));
   pointer-events: none;
@@ -90,7 +98,8 @@ _CSS = """
   pointer-events: none; display: flex; flex-direction: column;
 }
 .canvas-object.card .canvas-object-preview {
-  margin-top: .1cqw; justify-content: flex-start; padding-bottom: 0;
+  /* respiro 4px + padding do cartão 8px = 12px = 0,625cqw */
+  margin-top: .625cqw; justify-content: flex-start; padding-bottom: 0;
 }
 /* Filtro como o BI desenha: rótulo em cima, caixa de seleção
    ocupando o resto da altura, inteira dentro do quadro. */
@@ -99,7 +108,7 @@ _CSS = """
   min-height: 0;
 }
 .canvas-card-value {
-  font-size: var(--value-size, 1.58cqw); font-weight: 600; line-height: 1.1;
+  font-size: var(--value-size, 1.58cqw); font-weight: 700; line-height: 1.12;
   letter-spacing: -.015em; color: var(--value-color, inherit);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
@@ -706,11 +715,18 @@ export default function (component) {
     node.style.setProperty("--border",
       fmt.border_show === false ? "transparent"
         : (fmt.border || palette.border_color || palette.muted || "#9db8d2"))
-    node.style.borderWidth =
-      `${clamp(Number(fmt.border_width) || 1, 1, 1.5)}px`
+    // Forma do cartão igual à gravada: borda e canto no tamanho
+    // do arquivo, sem teto da prévia e sem sombra inventada (o
+    // BI não desenha sombra que não foi gravada).
+    const isCard = kindOf(item) === "card"
+    node.style.borderWidth = isCard
+      ? `${((Number(fmt.border_width) || 1) * 100 / pageWidth).toFixed(3)}cqw`
+      : `${clamp(Number(fmt.border_width) || 1, 1, 1.5)}px`
     const radius = Number(fmt.radius) > 0 ? Number(fmt.radius) : (palette.radius ?? 10)
-    node.style.borderRadius =
-      `min(${(radius * 100 / pageWidth).toFixed(3)}cqw, 0.72cqw)`
+    node.style.borderRadius = isCard
+      ? `${(radius * 100 / pageWidth).toFixed(3)}cqw`
+      : `min(${(radius * 100 / pageWidth).toFixed(3)}cqw, 0.72cqw)`
+    if (isCard) node.style.boxShadow = "none"
     node.style.setProperty("--title-size", ptCqw(fmt.title_size, 13))
     const titleFont = fmt.title_font || palette.title_font || ""
     node.style.setProperty("--title-weight",
@@ -730,16 +746,18 @@ export default function (component) {
         `${(Number(fmt.accent_width) * 100 / pageWidth).toFixed(3)}cqw`)
     }
     // Valor do cartão: MESMA conta que grava no arquivo
-    // (_card_value_size). O BI não encolhe sozinho — quem encolhe
-    // é a formatação gravada, e a prévia mostra esse tamanho.
+    // (_card_value_size): respiro fixo de 44px na altura e 52px
+    // na largura. Tamanho gravado manda — se ele não cabe, a
+    // prévia mostra grande e truncado igual ao BI, sem encolher
+    // escondido e prometer o que o BI não entrega.
     const widthCqw = position.width / pageWidth * 100
     const heightCqw = position.height / pageWidth * 100
     const fittedPt = clamp(Math.min(
-      (position.height - 36) / (1.333 * 1.12),
-      (position.width - 40) / (10 * 0.52 * 1.333),
+      (position.height - 44) / (1.333 * 1.12),
+      (position.width - 52) / (10 * 0.52 * 1.333),
     ), 12, 32)
-    const valuePt = Math.min(
-      Number(fmt.value_size) > 0 ? Number(fmt.value_size) : 28, fittedPt)
+    const valuePt = Number(fmt.value_size) > 0
+      ? Number(fmt.value_size) : Math.floor(fittedPt)
     node.style.setProperty("--value-size",
       `${(valuePt * 133.33 / pageWidth).toFixed(3)}cqw`)
     if (fmt.value_color) node.style.setProperty("--value-color", fmt.value_color)
@@ -811,7 +829,25 @@ export default function (component) {
       valueNode.style.fontWeight = "700"
     }
     const accentNode = node.querySelector(".canvas-card-accent")
-    if (accentNode) accentNode.hidden = fmt.accent_show === false
+    if (accentNode) {
+      accentNode.hidden = fmt.accent_show === false
+      // Barrinha onde está gravada: se o arquivo diz Top, a prévia
+      // mostra a faixa no topo igual ao BI, não a esquerda bonita.
+      const pos = String(fmt.accent_position || "Left").toLowerCase()
+      const aw = `${((Number(fmt.accent_width) || 4) * 100 / pageWidth).toFixed(3)}cqw`
+      accentNode.style.cssText = ""
+      if (pos === "top" || pos === "bottom") {
+        accentNode.style.left = "0.625cqw"
+        accentNode.style.right = "0.625cqw"
+        accentNode.style.width = "auto"
+        accentNode.style.height = aw
+        if (pos === "top") accentNode.style.top = "1.25cqw"
+        else accentNode.style.bottom = "0.21cqw"
+      } else if (pos === "right") {
+        accentNode.style.left = "auto"
+        accentNode.style.right = "1.04cqw"
+      }
+    }
     // Cartão/filtro baixo não é "objeto pequeno": só encolhe de verdade
     // quem é estreito e baixo ao mesmo tempo.
     node.classList.toggle("tiny", position.height < 90 && position.width < 200)
