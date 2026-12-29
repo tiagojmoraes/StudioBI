@@ -113,6 +113,49 @@ def _literal_color(color: str) -> dict[str, Any]:
     return {"solid": {"color": _literal(f"'{color}'")}}
 
 
+def _transparent_image(visual: dict[str, Any]) -> None:
+    """Imagem/SVG transparente de verdade no Power BI.
+
+    O tema do conceito grava fundo branco para TODOS os quadros
+    (visualStyles "*": background show=true). Imagem sem entrada
+    própria de fundo herda esse branco e vira caixa branca atrás
+    do logo, mesmo com o SVG sem nenhum rect. Por isso a imagem
+    nasce com o fundo do quadro desligado e transparência 100
+    gravados no próprio visual.json — é isto que vence o tema.
+    """
+    objects = visual.setdefault("objects", {})
+    if not isinstance(objects, dict):
+        objects = {}
+        visual["objects"] = objects
+    # Fundo da própria imagem: desligado, sem cor, transparência 100.
+    entries = objects.get("image")
+    entries = [e for e in entries if isinstance(e, dict)] \
+        if isinstance(entries, list) else []
+    if not entries:
+        entries = [{"properties": {}}]
+    for entry in entries:
+        props = dict(entry.get("properties") or {})
+        props.pop("backgroundColor", None)
+        props["backgroundEnabled"] = _literal("false")
+        props["backgroundTransparency"] = _literal("100D")
+        entry["properties"] = props
+    objects["image"] = entries
+    container = visual.setdefault("visualContainerObjects", {})
+    if not isinstance(container, dict):
+        container = {}
+        visual["visualContainerObjects"] = container
+    # Fundo/borda do quadro: desligados e transparentes, sem cor
+    # gravada que o BI possa pintar por cima do degradê.
+    container["background"] = [{"properties": {
+        "show": _literal("false"),
+        "transparency": _literal("100D"),
+    }}]
+    container["border"] = [{"properties": {
+        "show": _literal("false"),
+        "transparency": _literal("100D"),
+    }}]
+
+
 def _unliteral(value: Any) -> Any:
     """Desembrulha expr.Literal ('texto', 14D, true) para valor Python."""
     if isinstance(value, dict):
@@ -1693,6 +1736,15 @@ def _kit_doc(report_dir, page_id, group_id, z, visual_type,
             "type": _literal("'PageNavigation'"),
             "navigationSection": _literal_text(str(action)),
         }}]
+    if visual_type == "image":
+        # Foto/logo do kit também nasce transparente: sem isto o
+        # fundo branco do tema vira caixa atrás da imagem.
+        if not isinstance(objects, dict):
+            objects = {}
+        holder = {"objects": objects, "visualContainerObjects": container}
+        _transparent_image(holder)
+        objects = holder["objects"]
+        container = holder["visualContainerObjects"]
     document = {
         "$schema": _schema_of(report_dir),
         "name": object_id,
@@ -2022,6 +2074,7 @@ def create_object(
                     }
                 }
             })
+            _transparent_image(visual)
         elif kind in ("pageNavigator", "bookmarkNavigator"):
             _set_props(objects, "layout", {"orientation": _literal("'vertical'")})
             _set_props(objects, "text", {
@@ -2570,6 +2623,7 @@ def place_svg_image(
             },
         },
     }
+    _transparent_image(document["visual"])
     _write_json(_visual_path(report_dir, page_id, object_id), document)
     return object_id
 
@@ -2648,6 +2702,26 @@ def update_uploaded_svg(
         raise FileNotFoundError(f"SVG não encontrado no projeto: {safe_name}")
     target.write_text(checked["svg"], encoding="utf-8")
     _register_resource(report_dir, safe_name)
+    # Quem já usa esse desenho também fica transparente: trocar o
+    # arquivo sem desligar o fundo do quadro mantinha a caixa
+    # branca do tema atrás do logo novo.
+    for visual_path in report_dir.glob(
+        "definition/pages/*/visuals/*/visual.json"
+    ):
+        try:
+            document = _read_json(visual_path)
+        except (OSError, ValueError):
+            continue
+        visual = document.get("visual")
+        if not isinstance(visual, dict) or visual.get("visualType") != "image":
+            continue
+        general = _props(visual.get("objects") or {}, "general")
+        item = (((general.get("imageUrl") or {}).get("expr") or {})
+                .get("ResourcePackageItem") or {})
+        if item.get("ItemName") != safe_name:
+            continue
+        _transparent_image(visual)
+        _write_json(visual_path, document)
     return {
         "file_name": safe_name,
         "size": checked["size"],

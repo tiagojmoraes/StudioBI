@@ -1076,8 +1076,11 @@ def _format_from(
 
 # Peça desenhada não ganha fundo/borda/título de quadro do tema:
 # ela já nasce pintada e o BI não põe caixa de gráfico nela.
+# Imagem fica FORA desta lista de propósito: o BI aplica sim o
+# fundo do tema ("*") nela, e era isso que virava caixa branca
+# atrás do logo transparente enquanto a prévia mostrava limpo.
 _NO_THEME_CONTAINER = {
-    "textbox", "basicShape", "shape", "image", "actionButton",
+    "textbox", "basicShape", "shape", "actionButton",
     "pageNavigator", "bookmarkNavigator", "visualGroup",
 }
 
@@ -2355,6 +2358,14 @@ def _element_styles(palette: dict[str, Any], accent_color: str) -> dict[str, Any
                 ],
             }
         },
+        # Imagem/SVG transparente: sem este estilo o "*" acima
+        # pinta fundo branco atrás de logo/desenho transparente.
+        "image": {"*": {
+            "background": [{"show": False, "transparency": 100}],
+            "border": [{"show": False, "transparency": 100}],
+            "title": [{"show": False}],
+            "visualHeader": [{"show": False}],
+        }},
         "listSlicer": {"*": slicer},
         # Slicer antigo usa header/items (esquema visual-slicer).
         "slicer": {
@@ -2739,8 +2750,45 @@ def _apply_visual_formatting(
             visual_obj = data.get("visual")
             if not isinstance(visual_obj, dict):
                 continue
+            if str(visual.get("type", "")) == "image":
+                # Imagem não ganha caixa do conceito — ganha o
+                # contrário: fundo desligado e transparência 100
+                # gravados, para o fundo branco do tema ("*") não
+                # virar caixa branca atrás do logo transparente.
+                container = visual_obj.setdefault(
+                    "visualContainerObjects", {})
+                if not isinstance(container, dict):
+                    container = {}
+                    visual_obj["visualContainerObjects"] = container
+                for card in ("background", "border"):
+                    container[card] = [{"properties": {
+                        "show": _literal("false"),
+                        "transparency": _literal("100D"),
+                    }}]
+                objects = visual_obj.setdefault("objects", {})
+                if not isinstance(objects, dict):
+                    objects = {}
+                    visual_obj["objects"] = objects
+                entries = objects.get("image")
+                entries = [e for e in entries if isinstance(e, dict)] \
+                    if isinstance(entries, list) else []
+                if not entries:
+                    entries = [{"properties": {}}]
+                for entry in entries:
+                    props = dict(entry.get("properties") or {})
+                    props.pop("backgroundColor", None)
+                    props["backgroundEnabled"] = _literal("false")
+                    props["backgroundTransparency"] = _literal("100D")
+                    entry["properties"] = props
+                objects["image"] = entries
+                visual["path"].write_text(
+                    json.dumps(data, indent=2, ensure_ascii=False),
+                    encoding="utf-8",
+                )
+                count += 1
+                continue
             if str(visual.get("type", "")) in (
-                "textbox", "basicShape", "shape", "image", "actionButton",
+                "textbox", "basicShape", "shape", "actionButton",
                 "pageNavigator", "bookmarkNavigator",
             ):
                 # Peça desenhada não ganha fundo/borda/título de
